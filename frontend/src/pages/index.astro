@@ -1,0 +1,620 @@
+---
+import Layout from '../layouts/Layout.astro';
+import DownloaderHero from '../components/DownloaderHero.astro';
+import MediaResultCard from '../components/MediaResultCard.astro';
+import DownloadModal from '../components/DownloadModal.astro';
+---
+
+<Layout title="Universal Downloader — Media Stream Transcoder">
+  <DownloaderHero />
+  <MediaResultCard />
+  <DownloadModal />
+</Layout>
+
+<script>
+  // DOM Elements
+  const form = document.getElementById('analyze-form') as HTMLFormElement | null;
+  const urlInput = document.getElementById('url-input') as HTMLInputElement | null;
+  const btnPaste = document.getElementById('btn-paste') as HTMLButtonElement | null;
+  const btnClear = document.getElementById('btn-clear') as HTMLButtonElement | null;
+  const btnSubmit = document.getElementById('btn-submit') as HTMLButtonElement | null;
+  const submitText = document.getElementById('submit-text');
+  const submitSpinner = document.getElementById('submit-spinner');
+  const errorBox = document.getElementById('error-box');
+  const errorMessage = document.getElementById('error-message');
+
+  const resultsSection = document.getElementById('results-section');
+  const mediaThumbnail = document.getElementById('media-thumbnail') as HTMLImageElement | null;
+  const btnMainPreview = document.getElementById('btn-main-preview');
+  const mainPreviewIcon = document.getElementById('main-preview-icon');
+  const mediaDuration = document.getElementById('media-duration');
+  const mediaTitle = document.getElementById('media-title');
+  const mediaUploader = document.getElementById('media-uploader');
+  const mediaViews = document.getElementById('media-views');
+  const mediaPlatformBadge = document.getElementById('media-platform-badge');
+  const mediaPlaylistBadge = document.getElementById('media-playlist-badge');
+  const mediaItemCount = document.getElementById('media-item-count');
+
+  // Playlist Mode Elements
+  const playlistContainer = document.getElementById('playlist-container');
+  const playlistTracksList = document.getElementById('playlist-tracks-list');
+  const playlistCounterLabel = document.getElementById('playlist-counter-label');
+  const playlistFormatSelect = document.getElementById('playlist-format-select') as HTMLSelectElement | null;
+  const btnDownloadPlaylistZip = document.getElementById('btn-download-playlist-zip') as HTMLButtonElement | null;
+
+  // Single Media Mode Elements
+  const singleMediaContainer = document.getElementById('single-media-container');
+  const tabVideo = document.getElementById('tab-video');
+  const tabAudio = document.getElementById('tab-audio');
+  const panelVideo = document.getElementById('panel-video');
+  const panelAudio = document.getElementById('panel-audio');
+
+  // Modal Elements
+  const modal = document.getElementById('download-modal');
+  const modalCloseBtn = document.getElementById('modal-close-btn');
+  const countdownVal = document.getElementById('countdown-val');
+  const modalTitle = document.getElementById('modal-title');
+  const modalFormatDesc = document.getElementById('modal-format-desc');
+  const modalProgressBar = document.getElementById('modal-progress-bar');
+  const modalFallbackLink = document.getElementById('modal-fallback-link') as HTMLAnchorElement | null;
+  const modalThumbnail = document.getElementById('modal-thumbnail') as HTMLImageElement | null;
+
+  let currentAnalysis: any = null;
+  let countdownTimer: number | null = null;
+  let previewAudio: HTMLAudioElement | null = null;
+  let activePreviewBtn: HTMLElement | null = null;
+
+  const playIconHtml = `<svg class="w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`;
+  const pauseIconHtml = `<svg class="w-3.5 h-3.5 text-emerald-400" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>`;
+
+  function togglePreviewAudio(url: string, btn: HTMLElement) {
+    if (previewAudio && previewAudio.src === url) {
+      if (!previewAudio.paused) {
+        previewAudio.pause();
+        btn.innerHTML = playIconHtml;
+        return;
+      } else {
+        previewAudio.play();
+        btn.innerHTML = pauseIconHtml;
+        return;
+      }
+    }
+
+    if (previewAudio) {
+      previewAudio.pause();
+      if (activePreviewBtn) activePreviewBtn.innerHTML = playIconHtml;
+    }
+
+    previewAudio = new Audio(url);
+    activePreviewBtn = btn;
+    btn.innerHTML = pauseIconHtml;
+    previewAudio.play().catch(() => {
+      btn.innerHTML = playIconHtml;
+      previewAudio = null;
+      activePreviewBtn = null;
+    });
+
+    previewAudio.onended = () => {
+      btn.innerHTML = playIconHtml;
+      previewAudio = null;
+      activePreviewBtn = null;
+    };
+  }
+
+  // 1. Paste Action (Reads clipboard & auto-submits form)
+  if (btnPaste && urlInput) {
+    btnPaste.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          urlInput.value = text.trim();
+          urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+          if (btnClear) btnClear.classList.remove('hidden');
+          // Automatically trigger inspect so no extra button click is required
+          form?.requestSubmit();
+        }
+      } catch (e) {
+        // Fallback when browser blocks programmatic clipboard read: focus input for instant Ctrl+V
+        urlInput.focus();
+        urlInput.select();
+      }
+    });
+  }
+
+  // 1b. Direct Native Paste inside Input (Zero permission popups & instant auto-inspect)
+  if (urlInput) {
+    urlInput.addEventListener('paste', (e: ClipboardEvent) => {
+      const pasted = e.clipboardData?.getData('text') || '';
+      if (pasted && pasted.trim()) {
+        e.preventDefault();
+        urlInput.value = pasted.trim();
+        urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+        if (btnClear) btnClear.classList.remove('hidden');
+        setTimeout(() => {
+          form?.requestSubmit();
+        }, 30);
+      }
+    });
+  }
+
+  // 1c. Global Paste Listener: Pressing Ctrl+V / Cmd+V anywhere on the page auto-fills & auto-inspects
+  window.addEventListener('paste', (e: ClipboardEvent) => {
+    if (document.activeElement !== urlInput && urlInput) {
+      const pasted = e.clipboardData?.getData('text') || '';
+      if (pasted && (pasted.startsWith('http://') || pasted.startsWith('https://') || pasted.includes('.com') || pasted.includes('youtu'))) {
+        e.preventDefault();
+        urlInput.value = pasted.trim();
+        urlInput.dispatchEvent(new Event('input', { bubbles: true }));
+        if (btnClear) btnClear.classList.remove('hidden');
+        urlInput.focus();
+        setTimeout(() => {
+          form?.requestSubmit();
+        }, 30);
+      }
+    }
+  });
+
+  // 2. Clear Button Toggle
+  if (urlInput && btnClear) {
+    urlInput.addEventListener('input', () => {
+      if (urlInput.value.length > 0) {
+        btnClear.classList.remove('hidden');
+      } else {
+        btnClear.classList.add('hidden');
+      }
+    });
+
+    btnClear.addEventListener('click', () => {
+      urlInput.value = '';
+      btnClear.classList.add('hidden');
+      urlInput.focus();
+    });
+  }
+
+  // 2b. Reset / New Search Action
+  const btnNewSearch = document.getElementById('btn-new-search');
+  if (btnNewSearch && urlInput) {
+    btnNewSearch.addEventListener('click', () => {
+      urlInput.value = '';
+      if (btnClear) btnClear.classList.add('hidden');
+      urlInput.focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
+
+  // 2c. Keyboard shortcut: '/' focuses the search bar
+  window.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== urlInput && !(document.activeElement instanceof HTMLInputElement) && !(document.activeElement instanceof HTMLTextAreaElement)) {
+      e.preventDefault();
+      urlInput?.focus();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  });
+
+  // 3. Format Tabs Navigation
+  if (tabVideo && tabAudio && panelVideo && panelAudio) {
+    tabVideo.addEventListener('click', () => {
+      tabVideo.className = "flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-[#FFFFFF] text-[#FFFFFF] cursor-pointer";
+      tabAudio.className = "flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-transparent text-[#888888] hover:text-[#AAAAAA] cursor-pointer";
+      panelVideo.classList.remove('hidden');
+      panelAudio.classList.add('hidden');
+    });
+
+    tabAudio.addEventListener('click', () => {
+      tabAudio.className = "flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-[#FFFFFF] text-[#FFFFFF] cursor-pointer";
+      tabVideo.className = "flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-transparent text-[#888888] hover:text-[#AAAAAA] cursor-pointer";
+      panelAudio.classList.remove('hidden');
+      panelVideo.classList.add('hidden');
+    });
+  }
+
+  // 4. Form Submit & Media Analysis
+  if (form && urlInput && btnSubmit) {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rawUrl = urlInput.value.trim();
+      if (!rawUrl) return;
+
+      // Loading state
+      btnSubmit.disabled = true;
+      submitText?.classList.add('hidden');
+      submitSpinner?.classList.remove('hidden');
+      errorBox?.classList.add('hidden');
+
+      try {
+        const res = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: rawUrl })
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || 'Could not inspect media feed.');
+        }
+
+        currentAnalysis = data;
+        renderResults(data);
+
+      } catch (err: any) {
+        if (errorBox && errorMessage) {
+          errorMessage.textContent = err.message || 'An error occurred while inspecting this feed.';
+          errorBox.classList.remove('hidden');
+        }
+      } finally {
+        btnSubmit.disabled = false;
+        submitText?.classList.remove('hidden');
+        submitSpinner?.classList.add('hidden');
+      }
+    });
+  }
+
+  // 5. Render Analyzed Formats or Playlist Elements
+  function renderResults(data: any) {
+    if (!resultsSection) return;
+
+    if (mediaThumbnail) {
+      mediaThumbnail.src = data.thumbnail || 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60" viewBox="0 0 100 60"><rect width="100" height="60" fill="%23111111"/></svg>';
+    }
+    if (mediaDuration) mediaDuration.textContent = data.duration_str || '--:--';
+    if (mediaTitle) mediaTitle.textContent = data.title || 'Media File';
+    if (mediaUploader) mediaUploader.textContent = data.uploader || 'Creator';
+    if (mediaViews) mediaViews.textContent = data.views_str || '';
+    if (mediaPlatformBadge) mediaPlatformBadge.textContent = (data.platform?.name || 'MEDIA').toUpperCase();
+
+    // Toggle main audio preview button if a preview stream is present
+    if (btnMainPreview) {
+      if (data.preview_url) {
+        btnMainPreview.classList.remove('hidden');
+        btnMainPreview.onclick = (e) => {
+          e.stopPropagation();
+          togglePreviewAudio(data.preview_url, mainPreviewIcon || btnMainPreview);
+        };
+      } else {
+        btnMainPreview.classList.add('hidden');
+      }
+    }
+
+    // Check if playlist
+    if (data.is_playlist) {
+      mediaPlaylistBadge?.classList.remove('hidden');
+      if (mediaItemCount) {
+        mediaItemCount.textContent = `Contains ${data.playlist_count} tracks`;
+        mediaItemCount.classList.remove('hidden');
+      }
+
+      playlistContainer?.classList.remove('hidden');
+      singleMediaContainer?.classList.add('hidden');
+
+      // Populate Playlist Counter
+      if (playlistCounterLabel) {
+        playlistCounterLabel.textContent = `${data.entries?.length || 0} of ${data.playlist_count} items`;
+      }
+
+      // Update Playlist Format Selector with accurate estimated ZIP sizes if available
+      if (playlistFormatSelect && data.playlist_zip_sizes) {
+        playlistFormatSelect.innerHTML = `
+          <option value="mp3_320">Audio MP3 (320 kbps ZIP &bull; ${data.playlist_zip_sizes.mp3_320})</option>
+          <option value="mp3_192">Audio MP3 (192 kbps ZIP &bull; ${data.playlist_zip_sizes.mp3_192})</option>
+          <option value="video_720">Video MP4 (720p HD ZIP)</option>
+        `;
+      }
+
+      // Populate Playlist Tracks List
+      if (playlistTracksList) {
+        playlistTracksList.innerHTML = '';
+        (data.entries || []).forEach((item: any, idx: number) => {
+          const trackRow = document.createElement('div');
+          trackRow.className = 'flex flex-col sm:flex-row items-start sm:items-center justify-between p-3 sm:p-4 rounded-2xl bg-[#141414] border border-[#222222] hover:border-[#383838] transition-colors gap-3.5';
+          const thumbUrl = item.thumbnail || data.thumbnail || '';
+          trackRow.innerHTML = `
+            <div class="flex items-center gap-3.5 min-w-0 flex-1">
+              <!-- Track Thumbnail Image -->
+              <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden bg-[#202020] shrink-0 border border-[#2B2B2B] group">
+                ${thumbUrl ? `<img src="${thumbUrl}" alt="" class="w-full h-full object-cover" loading="lazy" onerror="this.src='${data.thumbnail || ''}'" />` : ''}
+                ${item.preview_url ? `
+                  <button
+                    type="button"
+                    title="Play 30s preview"
+                    data-preview="${item.preview_url}"
+                    class="btn-track-preview absolute inset-0 bg-black/40 hover:bg-black/60 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <svg class="preview-icon w-3.5 h-3.5 text-white" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                    </svg>
+                  </button>
+                ` : ''}
+                <span class="absolute bottom-1 right-1 px-1 py-0.5 rounded bg-black/85 text-white text-[9px] font-mono tabular-nums leading-none">
+                  ${item.duration_str || '--:--'}
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="text-xs sm:text-sm font-medium text-[#FFFFFF] truncate">${item.title}</div>
+                <div class="text-[11px] text-[#888888] flex items-center gap-2 mt-0.5">
+                  <span class="truncate">${item.uploader || data.uploader}</span>
+                  ${item.filesize_str ? `<span>&bull;</span><span class="font-mono tabular-nums text-[#AAAAAA]" title="${item.filesize_exact || ''}">${item.filesize_str}</span>` : ''}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-url="${encodeURIComponent(item.url || data.url)}"
+              data-type="mp3_320"
+              data-title="${encodeURIComponent(item.title)}"
+              data-quality="MP3 320k"
+              data-thumbnail="${encodeURIComponent(thumbUrl)}"
+              data-filesize="${item.filesize_str || ''}"
+              class="btn-track-download w-full sm:w-auto min-h-[38px] px-4 py-1.5 rounded-full bg-[#1D1D1D] hover:bg-[#FFFFFF] text-[#AAAAAA] hover:text-[#000000] border border-[#2B2B2B] hover:border-transparent font-['Roboto',sans-serif] font-medium text-xs uppercase tracking-[0.05em] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>GET MP3${item.filesize_str ? ` (${item.filesize_str})` : ''}</span>
+            </button>
+          `;
+          playlistTracksList.appendChild(trackRow);
+        });
+
+        // Add listeners to individual track download buttons
+        document.querySelectorAll('.btn-track-download').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            const target = ev.currentTarget as HTMLElement;
+            const targetUrl = decodeURIComponent(target.dataset.url || '');
+            const formatType = target.dataset.type || 'mp3_320';
+            const mediaName = decodeURIComponent(target.dataset.title || '');
+            const qualityName = target.dataset.quality || 'Audio';
+            const filesizeStr = target.dataset.filesize || '';
+            const itemThumb = decodeURIComponent(target.dataset.thumbnail || '');
+            openDownloadModal(targetUrl, formatType, mediaName, qualityName, false, filesizeStr, itemThumb);
+          });
+        });
+
+        // Add listeners to individual track audio preview buttons
+        document.querySelectorAll('.btn-track-preview').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const target = ev.currentTarget as HTMLElement;
+            const previewUrl = target.dataset.preview;
+            if (previewUrl) {
+              togglePreviewAudio(previewUrl, target);
+            }
+          });
+        });
+      }
+
+    } else {
+      // Single Media File Mode
+      mediaPlaylistBadge?.classList.add('hidden');
+      mediaItemCount?.classList.add('hidden');
+      playlistContainer?.classList.add('hidden');
+      singleMediaContainer?.classList.remove('hidden');
+
+      const hasVideo = data.video_formats && data.video_formats.length > 0;
+
+      // Render Video Rows with Thumbnails
+      if (panelVideo) {
+        panelVideo.innerHTML = '';
+        if (hasVideo) {
+          data.video_formats.forEach((f: any) => {
+            const row = document.createElement('div');
+            row.className = 'flex flex-col sm:flex-row items-stretch sm:items-center justify-between p-3.5 sm:p-4 rounded-2xl bg-[#141414] border border-[#262626] hover:border-[#444444] transition-colors gap-3.5';
+            row.innerHTML = `
+              <div class="flex items-center gap-3.5 min-w-0">
+                <!-- Video Thumbnail Chip -->
+                <div class="relative w-12 h-12 rounded-xl overflow-hidden bg-black shrink-0 border border-[#262626] hidden sm:block">
+                  <img src="${data.thumbnail}" alt="" class="w-full h-full object-cover" />
+                  <span class="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded bg-black/85 text-[8px] font-mono text-white">${f.badge}</span>
+                </div>
+                <div>
+                  <div class="text-xs sm:text-sm font-semibold text-[#FFFFFF]">${f.quality}</div>
+                  <div class="text-[11px] text-[#888888] font-mono tabular-nums mt-0.5">${f.format} &bull; <span class="text-[#CCCCCC]" title="${f.filesize_exact || ''}">${f.filesize_str}</span></div>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-url="${encodeURIComponent(data.url)}"
+                data-type="${f.type}"
+                data-title="${encodeURIComponent(data.title)}"
+                data-quality="${f.quality}"
+                data-thumbnail="${encodeURIComponent(data.thumbnail || '')}"
+                data-filesize="${f.filesize_str || ''}"
+                class="btn-format-download w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-[#FFFFFF] text-[#000000] font-['Roboto',sans-serif] font-medium text-xs uppercase tracking-[0.05em] hover:bg-[#F2F0F0] active:scale-98 transition-all cursor-pointer text-center flex items-center justify-center shadow"
+              >
+                DOWNLOAD
+              </button>
+            `;
+            panelVideo.appendChild(row);
+          });
+        } else {
+          panelVideo.innerHTML = `<div class="p-6 text-center text-[#888888] text-xs">Direct video streams are not applicable for this audio provider. Switch to Audio tab for 320 kbps MP3.</div>`;
+        }
+      }
+
+      // Render Audio Rows with Thumbnails
+      if (panelAudio) {
+        panelAudio.innerHTML = '';
+        (data.audio_formats || []).forEach((f: any) => {
+          const row = document.createElement('div');
+          row.className = 'flex flex-col sm:flex-row items-stretch sm:items-center justify-between p-3.5 sm:p-4 rounded-2xl bg-[#141414] border border-[#262626] hover:border-[#444444] transition-colors gap-3.5';
+          row.innerHTML = `
+            <div class="flex items-center gap-3.5 min-w-0">
+              <!-- Audio Thumbnail Chip -->
+              <div class="relative w-12 h-12 rounded-xl overflow-hidden bg-black shrink-0 border border-[#262626] hidden sm:block">
+                <img src="${data.thumbnail}" alt="" class="w-full h-full object-cover" />
+                <span class="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded bg-black/85 text-[8px] font-mono text-white">${f.badge}</span>
+              </div>
+              <div>
+                <div class="text-xs sm:text-sm font-semibold text-[#FFFFFF]">${f.quality}</div>
+                <div class="text-[11px] text-[#888888] font-mono tabular-nums mt-0.5">${f.format} &bull; <span class="text-[#CCCCCC]" title="${f.filesize_exact || ''}">${f.filesize_str}</span></div>
+              </div>
+            </div>
+            <button
+              type="button"
+              data-url="${encodeURIComponent(data.url)}"
+              data-type="${f.type}"
+              data-title="${encodeURIComponent(data.title)}"
+              data-quality="${f.quality}"
+              data-thumbnail="${encodeURIComponent(data.thumbnail || '')}"
+              data-filesize="${f.filesize_str || ''}"
+              class="btn-format-download w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-full bg-[#FFFFFF] text-[#000000] font-['Roboto',sans-serif] font-medium text-xs uppercase tracking-[0.05em] hover:bg-[#F2F0F0] active:scale-98 transition-all cursor-pointer text-center flex items-center justify-center shadow"
+            >
+              DOWNLOAD
+            </button>
+          `;
+          panelAudio.appendChild(row);
+        });
+      }
+
+      // If audio-only platform (like Spotify or SoundCloud), switch directly to audio tab
+      if (!hasVideo && tabAudio) {
+        tabAudio.click();
+      } else if (hasVideo && tabVideo) {
+        tabVideo.click();
+      }
+
+      // Attach listeners to format download buttons
+      document.querySelectorAll('.btn-format-download').forEach(btn => {
+        btn.addEventListener('click', (ev) => {
+          const target = ev.currentTarget as HTMLElement;
+          const targetUrl = decodeURIComponent(target.dataset.url || '');
+          const formatType = target.dataset.type || '';
+          const mediaName = decodeURIComponent(target.dataset.title || '');
+          const qualityName = target.dataset.quality || '';
+          const filesizeStr = target.dataset.filesize || '';
+          const itemThumb = decodeURIComponent(target.dataset.thumbnail || '');
+          openDownloadModal(targetUrl, formatType, mediaName, qualityName, false, filesizeStr, itemThumb);
+        });
+      });
+    }
+
+    resultsSection.classList.remove('hidden');
+
+    // Auto-scroll smoothly to the current download window
+    setTimeout(() => {
+      const headerOffset = 70;
+      const elementPosition = resultsSection.getBoundingClientRect().top;
+      const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+      window.scrollTo({
+        top: Math.max(0, offsetPosition),
+        behavior: 'smooth'
+      });
+    }, 60);
+  }
+
+  // 6. Handle Bulk Playlist ZIP Download
+  if (btnDownloadPlaylistZip) {
+    btnDownloadPlaylistZip.addEventListener('click', () => {
+      if (!currentAnalysis) return;
+      const formatType = playlistFormatSelect?.value || 'mp3_320';
+      const targetUrl = currentAnalysis.url;
+      const mediaName = currentAnalysis.title || 'Playlist';
+      const zipSize = currentAnalysis.playlist_zip_sizes?.[formatType] || '';
+      openDownloadModal(targetUrl, formatType, mediaName, "Full Playlist (.ZIP Archive)", true, zipSize, currentAnalysis.thumbnail || '');
+    });
+  }
+
+  // 7. Download Modal & High-RPM Conversion Countdown
+  function openDownloadModal(url: string, type: string, title: string, quality: string, isPlaylistZip: boolean = false, filesizeStr: string = '', itemThumbnail: string = '') {
+    if (!modal) return;
+
+    // Set modal thumbnail preview
+    if (modalThumbnail) {
+      modalThumbnail.src = itemThumbnail || currentAnalysis?.thumbnail || '';
+    }
+
+    if (modalTitle) {
+      modalTitle.textContent = isPlaylistZip ? "PREPARING PLAYLIST (.ZIP)" : "PREPARING STREAM DOWNLOAD";
+    }
+    if (modalFormatDesc) {
+      if (isPlaylistZip) {
+        modalFormatDesc.textContent = filesizeStr 
+          ? `Compressing playlist media into a portable archive (${filesizeStr})...`
+          : `Compressing playlist media into a portable archive...`;
+      } else {
+        modalFormatDesc.textContent = filesizeStr 
+          ? `Preparing ${quality} (${filesizeStr}) media stream for download...`
+          : `Preparing ${quality} media stream for download...`;
+      }
+    }
+
+    const downloadEndpoint = isPlaylistZip 
+      ? `/api/download_playlist?url=${encodeURIComponent(url)}&type=${type}&title=${encodeURIComponent(title)}`
+      : `/api/download?url=${encodeURIComponent(url)}&type=${type}&title=${encodeURIComponent(title)}`;
+
+    if (modalFallbackLink) {
+      modalFallbackLink.classList.add('hidden');
+      modalFallbackLink.href = downloadEndpoint;
+      if (filesizeStr) {
+        modalFallbackLink.textContent = isPlaylistZip ? `DOWNLOAD ZIP ARCHIVE (${filesizeStr})` : `START DOWNLOAD (${filesizeStr})`;
+      } else {
+        modalFallbackLink.textContent = "START DOWNLOAD DIRECTLY";
+      }
+    }
+    if (modalProgressBar) {
+      modalProgressBar.style.width = '0%';
+    }
+
+    let remaining = 3;
+    if (countdownVal) countdownVal.textContent = String(remaining);
+    modal.classList.remove('hidden');
+
+    if (countdownTimer) clearInterval(countdownTimer);
+
+    setTimeout(() => {
+      if (modalProgressBar) modalProgressBar.style.width = '100%';
+    }, 50);
+
+    countdownTimer = window.setInterval(() => {
+      remaining -= 1;
+      if (countdownVal) countdownVal.textContent = String(remaining);
+
+      if (remaining <= 0) {
+        clearInterval(countdownTimer!);
+        countdownTimer = null;
+        if (modalFallbackLink) {
+          modalFallbackLink.classList.remove('hidden');
+        }
+        // Trigger download via hidden anchor to keep web app state active
+        const dlAnchor = document.createElement('a');
+        dlAnchor.href = downloadEndpoint;
+        dlAnchor.setAttribute('download', '');
+        document.body.appendChild(dlAnchor);
+        dlAnchor.click();
+        dlAnchor.remove();
+      }
+    }, 1000);
+  }
+
+  // Modal close handlers
+  if (modalCloseBtn && modal) {
+    modalCloseBtn.addEventListener('click', () => {
+      modal.classList.add('hidden');
+      if (countdownTimer) {
+        clearInterval(countdownTimer);
+        countdownTimer = null;
+      }
+    });
+
+    modal.addEventListener('click', (e) => {
+      if (e.target === modal) {
+        modal.classList.add('hidden');
+        if (countdownTimer) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+        }
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+        modal.classList.add('hidden');
+        if (countdownTimer) {
+          clearInterval(countdownTimer);
+          countdownTimer = null;
+        }
+      }
+    });
+  }
+</script>

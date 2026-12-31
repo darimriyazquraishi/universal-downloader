@@ -1,0 +1,19 @@
+{
+  "name": "Universal Downloader",
+  "short_name": "Downloader",
+  "description": "High-performance video and audio stream transcoder supporting YouTube, Spotify, TikTok, Instagram, and playlists.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
+

@@ -3,7 +3,7 @@ from PyInstaller.utils.hooks import collect_all
 
 datas = [('assets', 'assets')]
 binaries = [('ffmpeg.exe', '.')]
-hiddenimports = ['darkdetect', 'imageio_ffmpeg', 'curl_cffi']
+hiddenimports = ['darkdetect', 'imageio_ffmpeg', 'curl_cffi', 'downloader_engine']
 tmp_ret = collect_all('customtkinter')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('yt_dlp')
@@ -46,5 +46,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['E:/deleteme/yt_downloader_app/assets/app_icon.ico'],
+    icon=['assets/app_icon.ico'],
 )

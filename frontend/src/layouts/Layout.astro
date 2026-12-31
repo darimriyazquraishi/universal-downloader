@@ -1,0 +1,137 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+}
+
+const {
+  title = "Universal Downloader — Media Stream Transcoder",
+  description = "Analyze feeds and transcode audio and video from YouTube, TikTok, Instagram, Twitter, and supported sites into high-bitrate MP4 and MP3 files."
+} = Astro.props;
+
+const canonicalURL = new URL(Astro.url.pathname, Astro.site || "http://localhost:4321");
+---
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="generator" content={Astro.generator} />
+    <link rel="canonical" href={canonicalURL} />
+
+    <title>{title}</title>
+    <meta name="title" content={title} />
+    <meta name="description" content={description} />
+
+    <!-- Google Fonts: Tomorrow, Inter, Roboto -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Roboto:wght@400;500&family=Tomorrow:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Open Graph / Twitter -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={canonicalURL} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="twitter:card" content="summary_large_image" />
+    <meta property="twitter:url" content={canonicalURL} />
+    <meta property="twitter:title" content={title} />
+    <meta property="twitter:description" content={description} />
+
+    <!-- Schema.org JSON-LD Structured Data for Search Engines -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Universal Downloader",
+        "applicationCategory": "MultimediaApplication",
+        "operatingSystem": "All",
+        "browserRequirements": "Requires JavaScript. Requires HTML5.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "description": "High-performance media stream extraction and transcode utility supporting YouTube, TikTok, Instagram, Twitter, and 1000+ sites."
+      }
+    </script>
+  </head>
+  <body class="bg-[#000000] text-[#FFFFFF] antialiased min-h-screen flex flex-col font-['Inter',sans-serif]">
+    
+    <!-- Top Navigation Bar (Rive minimal persistent chrome) -->
+    <header class="sticky top-0 z-50 bg-[#000000]/90 backdrop-blur-md border-b border-[#262626]">
+      <div class="w-full max-w-[1200px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+        
+        <!-- Wordmark Left -->
+        <a href="/" class="flex items-center gap-2.5 text-[#FFFFFF] font-['Tomorrow',sans-serif] font-medium tracking-[0.01em] text-base hover:opacity-90 transition-opacity">
+          <div class="w-6 h-6 rounded bg-[#FFFFFF] flex items-center justify-center text-black">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+          </div>
+          <span>UNIVERSAL<span class="text-[#888888]">DOWNLOADER</span></span>
+        </a>
+
+        <!-- Right Action Pill Button -->
+        <div class="flex items-center gap-3">
+          <a
+            href="https://github.com/darimriyazquraishi/universal-downloader/releases"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-['Roboto',sans-serif] font-medium uppercase tracking-[0.05em] bg-[#111111] border border-[#262626] text-[#FFFFFF] hover:bg-[#1D1D1D] hover:border-[#444444] transition-all"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/>
+              <path d="M12 18h.01"/>
+            </svg>
+            <span>GET APP</span>
+          </a>
+        </div>
+
+      </div>
+    </header>
+
+    <!-- Main Content Slot -->
+    <main class="flex-1">
+      <slot />
+    </main>
+
+    <!-- Rive Style Minimal Footer -->
+    <footer class="bg-[#000000] border-t border-[#1C1C1C] py-8 mt-auto text-xs text-[#666666]">
+      <div class="w-full max-w-[1200px] mx-auto px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+        
+        <div class="flex items-center gap-6">
+          <span class="font-['Tomorrow',sans-serif] font-medium text-xs text-[#888888]">
+            UNIVERSAL DOWNLOADER
+          </span>
+          <span class="hidden sm:inline text-[#333333]">&bull;</span>
+          <nav aria-label="Legal Navigation" class="flex items-center gap-4 text-[#888888]">
+            <a href="/dmca" class="hover:text-[#FFFFFF] transition-colors">DMCA</a>
+            <a href="/privacy" class="hover:text-[#FFFFFF] transition-colors">Privacy</a>
+            <a href="/terms" class="hover:text-[#FFFFFF] transition-colors">Terms</a>
+          </nav>
+        </div>
+
+        <div class="text-[11px] text-[#555555]">
+          &copy; {new Date().getFullYear()} Universal Downloader. Personal offline backup utility.
+        </div>
+
+      </div>
+    </footer>
+
+  </body>
+</html>

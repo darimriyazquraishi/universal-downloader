@@ -37,6 +37,7 @@ def build():
         "--hidden-import=darkdetect",
         "--hidden-import=imageio_ffmpeg",
         "--hidden-import=curl_cffi",
+        "--hidden-import=downloader_engine",
         "--clean",
         "--noconfirm",
         "gui_app.py"

@@ -1,0 +1,69 @@
+{
+  "enabled": false,
+  "active_network": "none",
+  "note": "Choose active_network from: 'placeholder', 'google_adsense', 'adsterra', 'propellerads', 'monetag', 'custom_html'",
+  
+  "google_adsense": {
+    "client_id": "ca-pub-0000000000000000",
+    "slots": {
+      "header_banner": "1234567890",
+      "in_content_banner": "2345678901",
+      "modal_interstitial": "3456789012",
+      "sticky_bottom": "4567890123"
+    }
+  },
+
+  "adsterra": {
+    "banner_728x90_key": "YOUR_ADSTERRA_728x90_KEY",
+    "banner_300x250_key": "YOUR_ADSTERRA_300x250_KEY",
+    "social_bar_script": ""
+  },
+
+  "propellerads": {
+    "zone_id_inpage": "",
+    "zone_id_banner": ""
+  },
+
+  "monetag": {
+    "zone_id": ""
+  },
+
+  "custom_html": {
+    "header_banner": "",
+    "in_content_banner": "",
+    "modal_interstitial": "",
+    "sticky_bottom": ""
+  },
+
+  "interstitial_modal": {
+    "enabled": true,
+    "countdown_seconds": 3,
+    "title": "Preparing Your High-Speed Download...",
+    "subtitle": "Your media is being prepared. Enjoying this free service? Check out our sponsors below."
+  },
+
+  "affiliate_campaigns": [
+    {
+      "id": "vpn_offer",
+      "title": "🛡️ Protect Your Downloads with Surfshark VPN",
+      "tagline": "Download and stream media anonymously with 100% encrypted traffic and ultra-fast servers.",
+      "cta": "Get 82% OFF + 3 Months Free",
+      "link": "https://surfshark.com",
+      "badge": "SPONSORED"
+    },
+    {
+      "id": "cloud_offer",
+      "title": "⚡ Lightning Fast Cloud Backup",
+      "tagline": "Save unlimited videos, music, and backups securely accessible from any device.",
+      "cta": "Claim 100 GB Free Storage",
+      "link": "#",
+      "badge": "FEATURED"
+    }
+  ],
+
+  "anti_adblock": {
+    "enabled": false,
+    "friendly_notice": "It looks like you are using an AdBlocker. Please consider whitelisting our website to keep this service 100% free for everyone!"
+  }
+}
+

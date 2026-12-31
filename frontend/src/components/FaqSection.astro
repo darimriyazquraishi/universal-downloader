@@ -1,0 +1,61 @@
+---
+import AdSlot from './AdSlot.astro';
+
+const faqs = [
+  {
+    q: "Where do files go once downloaded?",
+    a: "Media downloads directly through your browser's native download manager straight into your device's default Downloads directory. On Android, files are also immediately accessible in the MediaStore gallery."
+  },
+  {
+    q: "Can I download TikTok videos without watermarks?",
+    a: "Yes. When you inspect a TikTok link, our extractor targets the original clean feed directly from ByteDance content distribution networks, bypassing overlayed watermark frames."
+  },
+  {
+    q: "Which audio bitrate should I choose for car stereos and USB sticks?",
+    a: "For high fidelity listening on speakers, choose 320 kbps MP3. If you have an older car stereo or limited USB stick storage, 128 kbps MP3 is recommended because it strictly complies with FAT32 file naming limits and older MP3 decoder chips."
+  },
+  {
+    q: "Why are some 1080p YouTube videos converted on the fly?",
+    a: "YouTube delivers video feeds at 1080p and higher as separate adaptive video and audio streams. Our backend combines the video stream with the best audio track into a single MP4 container before delivering it to your browser."
+  },
+  {
+    q: "Are downloaded files stored permanently on your servers?",
+    a: "No. Processed files are held strictly in temporary scratch memory during transfer and are automatically deleted every 10 minutes by our cleanup daemon. We do not maintain any media archives."
+  }
+];
+---
+
+<section id="faq" class="py-16 px-5 sm:px-8 max-w-[1200px] mx-auto border-t border-[#262626]">
+  
+  <div class="mb-10 text-center sm:text-left">
+    <div class="font-['Tomorrow',sans-serif] text-[0.6875rem] font-medium tracking-[0.01em] uppercase text-[#888888] mb-1">
+      HELP & ANSWERS
+    </div>
+    <h2 class="font-['Tomorrow',sans-serif] text-xl sm:text-2xl font-medium tracking-[0.008em] text-[#FFFFFF] mb-2">
+      Frequently Asked Questions
+    </h2>
+    <p class="font-['Inter',sans-serif] text-sm text-[#AAAAAA]">
+      Common questions regarding codecs, storage retention, and stream compatibility.
+    </p>
+  </div>
+
+  <div class="space-y-3">
+    {faqs.map(item => (
+      <details class="group bg-[#111111] border border-[#262626] rounded-[1.25rem] p-5 transition-colors hover:border-[#3a3a3a]">
+        <summary class="cursor-pointer list-none flex items-center justify-between text-sm font-semibold text-[#FFFFFF]">
+          <span>{item.q}</span>
+          <svg class="w-4 h-4 text-[#888888] transition-transform duration-200 group-open:rotate-180 shrink-0 ml-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </summary>
+        <p class="mt-4 text-xs text-[#AAAAAA] leading-[1.6] border-t border-[#262626] pt-3 measure-prose font-['Inter',sans-serif]">
+          {item.a}
+        </p>
+      </details>
+    ))}
+  </div>
+
+  <!-- Bottom Ad Banner -->
+  <AdSlot slotType="sticky_bottom" className="mt-14" />
+
+</section>

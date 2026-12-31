@@ -19,7 +19,7 @@ source.include_exts = py,png,jpg,ttf,json,xml,svg
 source.include_patterns = assets/*,assets/fonts/*
 
 # (list) List of directory to exclude (let empty to not exclude anything)
-source.exclude_dirs = tests, tools, bin, .buildozer, build, dist, static, .github, android_app, venv_android
+source.exclude_dirs = tests, tools, bin, .buildozer, build, dist, static, .github, android_app, venv_android, frontend, web_app
 
 # (list) List of exclusions using pattern matching
 source.exclude_patterns = *.spec, *.exe, *.bat, gui_app.py, server.py, build_exe.py, requirements-desktop.txt, *.keystore, *.jks, *.p12, *.key
@@ -31,10 +31,10 @@ icon.filename = %(source.dir)s/assets/icon.png
 presplash.filename = %(source.dir)s/assets/icon.png
 
 # (str) Application versioning
-version = 2.2.0
+version = 3.0.0
 
 # (int) Numeric version code
-android.numeric_version = 20200
+android.numeric_version = 30000
 
 # (list) Application requirements
 requirements = python3,openssl,kivy,yt-dlp,requests,certifi,mutagen,urllib3,charset-normalizer

@@ -12,6 +12,9 @@ venv/
 build/
 dist/
 bin/
+node_modules/
+frontend/.astro/
+web_app/temp_downloads/
 *.apk
 .buildozer/
 YouTube_Downloader.spec

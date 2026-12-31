@@ -1,0 +1,177 @@
+---
+---
+
+<section id="results-section" class="hidden max-w-[1200px] mx-auto px-4 sm:px-6 md:px-8 pb-16">
+
+  <!-- Media Metadata Card (Surface #111111, Border #262626, Radius 16px) -->
+  <div class="bg-[#111111] border border-[#262626] rounded-2xl overflow-hidden shadow-2xl">
+    
+    <!-- Top Metadata Header -->
+    <div class="p-5 sm:p-6 md:p-8 flex flex-col md:flex-row gap-5 sm:gap-6 border-b border-[#262626] bg-[#0A0A0A]">
+      
+      <!-- Video / Album Thumbnail Wrapper (Aspect Ratio 16/9, No CLS) -->
+      <div class="relative w-full md:w-72 aspect-video rounded-xl overflow-hidden bg-black shrink-0 border border-[#262626] group">
+        <img
+          id="media-thumbnail"
+          src=""
+          alt="Media Thumbnail"
+          class="w-full h-full object-cover"
+          loading="lazy"
+        />
+        <!-- Optional Audio Preview Play Overlay Button -->
+        <button
+          type="button"
+          id="btn-main-preview"
+          aria-label="Play 30s audio preview"
+          class="hidden absolute inset-0 bg-black/40 hover:bg-black/60 flex items-center justify-center transition-colors cursor-pointer"
+        >
+          <div class="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-lg transition-transform hover:scale-105">
+            <svg id="main-preview-icon" class="w-5 h-5 ml-0.5" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+          </div>
+        </button>
+        <span id="media-duration" class="absolute bottom-2 right-2 px-2 py-0.5 rounded bg-black/85 text-[#FFFFFF] text-[11px] font-mono tabular-nums">
+          --:--
+        </span>
+      </div>
+
+      <!-- Title & Channel Info -->
+      <div class="flex-1 flex flex-col justify-center text-left">
+        <div class="flex flex-wrap items-center gap-2 mb-2">
+          <span id="media-platform-badge" class="px-2.5 py-0.5 rounded-full text-[10px] font-['Tomorrow',sans-serif] uppercase tracking-[0.01em] bg-[#1D1D1D] text-[#FFFFFF] border border-[#262626]">
+            MEDIA
+          </span>
+          <span id="media-playlist-badge" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-['Tomorrow',sans-serif] uppercase tracking-[0.01em] bg-[#FFFFFF] text-[#000000] font-medium">
+            PLAYLIST
+          </span>
+          <span id="media-views" class="text-xs text-[#888888] tabular-nums"></span>
+          
+          <button
+            type="button"
+            id="btn-new-search"
+            class="ml-auto text-[11px] text-[#888888] hover:text-[#FFFFFF] transition-colors flex items-center gap-1 font-mono cursor-pointer py-1 px-2 rounded hover:bg-[#1D1D1D]"
+          >
+            <span>&larr;</span> INSPECT ANOTHER LINK
+          </button>
+        </div>
+
+        <h2 id="media-title" class="font-['Tomorrow',sans-serif] text-lg sm:text-xl md:text-2xl font-medium tracking-[0.008em] text-[#FFFFFF] line-clamp-2 leading-[1.3] mb-2 text-balance">
+          Loading Media Title...
+        </h2>
+
+        <p id="media-uploader" class="text-xs sm:text-sm text-[#AAAAAA] mb-1">
+          Channel Name
+        </p>
+
+        <p id="media-item-count" class="hidden text-xs text-[#888888]">
+          Contains 0 items
+        </p>
+      </div>
+
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- PLAYLIST MODE: Full ZIP Download Bar & Track List        -->
+    <!-- ======================================================== -->
+    <div id="playlist-container" class="hidden">
+      
+      <!-- Primary Playlist Action Bar -->
+      <div class="p-5 sm:p-6 bg-[#161616] border-b border-[#262626] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
+        <div>
+          <div class="font-['Tomorrow',sans-serif] text-xs font-medium uppercase tracking-[0.01em] text-[#FFFFFF] mb-1">
+            BULK ARCHIVE GENERATOR
+          </div>
+          <p class="text-xs text-[#AAAAAA]">
+            Package all tracks into a clean, tagged ZIP archive.
+          </p>
+        </div>
+
+        <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          <!-- Format Selector for ZIP -->
+          <label for="playlist-format-select" class="sr-only">Format for ZIP</label>
+          <select
+            id="playlist-format-select"
+            class="bg-[#111111] border border-[#262626] text-[#FFFFFF] text-xs rounded-full px-4 py-2.5 focus:outline-none focus:border-[#FFFFFF] cursor-pointer min-h-[44px]"
+          >
+            <option value="mp3_320">Audio MP3 (320 kbps ZIP)</option>
+            <option value="mp3_192">Audio MP3 (192 kbps ZIP)</option>
+            <option value="video_720">Video MP4 (720p HD ZIP)</option>
+          </select>
+
+          <!-- Download Full Playlist ZIP Button -->
+          <button
+            type="button"
+            id="btn-download-playlist-zip"
+            class="min-h-[44px] px-6 py-2.5 rounded-full bg-[#FFFFFF] text-[#000000] font-['Roboto',sans-serif] font-medium text-xs uppercase tracking-[0.05em] hover:bg-[#F2F0F0] active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer shadow"
+          >
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>DOWNLOAD PLAYLIST (.ZIP)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Playlist Tracks Header -->
+      <div class="px-5 sm:px-6 py-3.5 bg-[#0D0D0D] border-b border-[#262626] flex items-center justify-between">
+        <h3 class="font-['Tomorrow',sans-serif] text-[0.6875rem] font-medium tracking-[0.01em] uppercase text-[#888888]">
+          TRACK LIST
+        </h3>
+        <span id="playlist-counter-label" class="text-[0.6875rem] text-[#888888] font-mono tabular-nums">
+          0 tracks
+        </span>
+      </div>
+
+      <!-- Scrollable Track List Container -->
+      <div id="playlist-tracks-list" class="divide-y divide-[#1D1D1D] max-h-[500px] overflow-y-auto no-scrollbar p-3 sm:p-4 space-y-2">
+        <!-- Rendered dynamically via JS -->
+      </div>
+
+    </div>
+
+    <!-- ======================================================== -->
+    <!-- SINGLE MEDIA MODE: Video / Audio Format Tabs             -->
+    <!-- ======================================================== -->
+    <div id="single-media-container">
+      
+      <!-- Format Tabs (Video MP4 vs Audio MP3) -->
+      <div class="flex border-b border-[#262626] bg-[#0D0D0D] text-xs font-['Tomorrow',sans-serif] uppercase tracking-[0.01em]">
+        <button
+          id="tab-video"
+          type="button"
+          class="flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-[#FFFFFF] text-[#FFFFFF] hover:text-[#FFFFFF] transition-colors cursor-pointer"
+        >
+          VIDEO (MP4)
+        </button>
+        <button
+          id="tab-audio"
+          type="button"
+          class="flex-1 min-h-[48px] py-3.5 px-4 text-center border-b-2 border-transparent text-[#888888] hover:text-[#AAAAAA] transition-colors cursor-pointer"
+        >
+          AUDIO (MP3 / M4A)
+        </button>
+      </div>
+
+      <!-- Format List Container -->
+      <div class="p-4 sm:p-6">
+        
+        <!-- Video Formats Panel -->
+        <div id="panel-video" class="space-y-3">
+          <!-- Rendered dynamically via JS -->
+        </div>
+
+        <!-- Audio Formats Panel -->
+        <div id="panel-audio" class="hidden space-y-3">
+          <!-- Rendered dynamically via JS -->
+        </div>
+
+      </div>
+
+    </div>
+
+  </div>
+
+</section>

@@ -1,0 +1,57 @@
+---
+---
+
+<div
+  id="download-modal"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="modal-title"
+  class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4 transition-opacity duration-200"
+>
+  <div class="relative w-full max-w-md bg-[#111111] border-t sm:border border-[#262626] rounded-t-2xl sm:rounded-2xl p-6 sm:p-7 text-center shadow-2xl animate-in fade-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200">
+    
+    <!-- Close Action (min-h-[44px] min-w-[44px] tap target) -->
+    <button
+      id="modal-close-btn"
+      type="button"
+      aria-label="Close dialog"
+      class="absolute top-4 right-4 text-[#888888] hover:text-[#FFFFFF] transition-colors p-2 min-h-[44px] min-w-[44px] flex items-center justify-center cursor-pointer"
+    >
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <line x1="18" y1="6" x2="6" y2="18"></line>
+        <line x1="6" y1="6" x2="18" y2="18"></line>
+      </svg>
+    </button>
+
+    <!-- Thumbnail with Countdown Badge Overlay -->
+    <div class="relative w-20 h-20 mx-auto mb-3.5 rounded-2xl overflow-hidden border border-[#2B2B2B] bg-black shadow-lg">
+      <img id="modal-thumbnail" src="" alt="Download Preview" class="w-full h-full object-cover" />
+      <div class="absolute inset-0 bg-black/50 backdrop-blur-[2px] flex items-center justify-center">
+        <span id="countdown-val" class="text-xl font-['Tomorrow',sans-serif] font-medium text-white tabular-nums drop-shadow-md">3</span>
+      </div>
+    </div>
+
+    <h3 id="modal-title" class="font-['Tomorrow',sans-serif] text-base font-medium tracking-[0.01em] text-[#FFFFFF] mb-1">
+      PREPARING STREAM DOWNLOAD
+    </h3>
+
+    <p id="modal-format-desc" class="text-xs text-[#AAAAAA] mb-4">
+      Muxing audio and video containers...
+    </p>
+
+    <!-- Progress Line -->
+    <div class="w-full h-1.5 bg-[#1D1D1D] rounded-full overflow-hidden mb-5">
+      <div id="modal-progress-bar" class="h-full bg-[#FFFFFF] w-0 transition-all duration-1000 ease-linear rounded-full"></div>
+    </div>
+
+    <!-- Direct Fallback Download Button (min-h-[44px]) -->
+    <a
+      id="modal-fallback-link"
+      href="#"
+      class="hidden w-full min-h-[44px] py-3 px-4 rounded-full bg-[#FFFFFF] text-[#000000] font-['Roboto',sans-serif] font-medium text-xs uppercase tracking-[0.05em] hover:bg-[#F2F0F0] active:scale-98 transition-all text-center flex items-center justify-center mt-3 shadow cursor-pointer"
+    >
+      START DOWNLOAD DIRECTLY
+    </a>
+
+  </div>
+</div>

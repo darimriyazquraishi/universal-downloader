@@ -1,0 +1,101 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #000000;
+  --color-surface: #111111;
+  --color-surface-elevated: #1D1D1D;
+  --color-surface-login: #303030;
+  
+  --color-ink: #FFFFFF;
+  --color-ink-muted: #AAAAAA;
+  --color-ink-dim: #888888;
+  --color-ink-inverse: #242424;
+  
+  --color-action: #0000EE;
+  --color-action-hover: #121212;
+  --color-border: #262626;
+  --color-border-light: #F2F0F0;
+
+  --font-display: "Tomorrow", -apple-system, sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-button: "Roboto", sans-serif;
+}
+
+/* ==========================================================================
+   Rive Design System - Craft Floor & Mechanical Checks
+   ========================================================================== */
+
+html {
+  background-color: #000000;
+  color: #FFFFFF;
+  color-scheme: dark;
+  font-family: var(--font-body);
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background-color: #000000;
+  color: #FFFFFF;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 1. Themed Text Selection */
+::selection {
+  background-color: #1D1D1D;
+  color: #FFFFFF;
+}
+
+/* 2. Themed Caret */
+input, textarea {
+  caret-color: #FFFFFF;
+}
+
+/* 3. Themed Minimalist Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #262626;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #333333;
+}
+
+/* 4. Tabular Figures for Numeric Data */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 5. Accessible Focus Rings */
+:focus-visible {
+  outline: 2px solid #FFFFFF;
+  outline-offset: 2px;
+}
+
+/* 6. Typography measure */
+.measure-prose {
+  max-width: 68ch;
+}
+
+/* Hide scrollbar for horizontal categories while maintaining swipe/scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

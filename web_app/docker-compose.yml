@@ -1,0 +1,16 @@
+version: '3.8'
+
+services:
+  universal-downloader-web:
+    build:
+      context: ..
+      dockerfile: web_app/Dockerfile
+    container_name: universal_downloader_web
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - PORT=8000
+    volumes:
+      - ./temp_downloads:/app/web_app/temp_downloads
+

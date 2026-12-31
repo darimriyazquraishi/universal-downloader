@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import math
 import json
 import time
 import shutil
@@ -99,10 +100,28 @@ ICON_APP_PATH = os.path.join(os.path.dirname(__file__), "assets", "icon.png")
 sys.path.insert(0, os.path.dirname(__file__))
 import downloader_engine as engine
 
-# Register Custom Font
-FONT_PATH = os.path.join(os.path.dirname(__file__), "assets", "fonts", "Sebino-Soft-Regular.ttf")
-if os.path.exists(FONT_PATH):
-    LabelBase.register(name="Sebino", fn_regular=FONT_PATH)
+# Register Nothing-style Dot-Matrix (Doto) & Industrial Monospace (IBM Plex Mono) Fonts
+_FONTS_DIR = os.path.join(os.path.dirname(__file__), "assets", "fonts")
+_DOT_FONT_PATH = os.path.join(_FONTS_DIR, "Doto-Bold.ttf")
+_MONO_REG_PATH = os.path.join(_FONTS_DIR, "IBMPlexMono-Regular.ttf")
+_MONO_BOLD_PATH = os.path.join(_FONTS_DIR, "IBMPlexMono-SemiBold.ttf")
+_SEBINO_PATH = os.path.join(_FONTS_DIR, "Sebino-Soft-Regular.ttf")
+
+if os.path.exists(_DOT_FONT_PATH):
+    LabelBase.register(name="Doto", fn_regular=_DOT_FONT_PATH, fn_bold=_DOT_FONT_PATH)
+    FONT_DOT = "Doto"
+else:
+    FONT_DOT = "Roboto"
+
+if os.path.exists(_MONO_REG_PATH):
+    LabelBase.register(
+        name="PlexMono",
+        fn_regular=_MONO_REG_PATH,
+        fn_bold=_MONO_BOLD_PATH if os.path.exists(_MONO_BOLD_PATH) else _MONO_REG_PATH,
+    )
+    FONT_FAMILY = "PlexMono"
+elif os.path.exists(_SEBINO_PATH):
+    LabelBase.register(name="Sebino", fn_regular=_SEBINO_PATH)
     FONT_FAMILY = "Sebino"
 else:
     FONT_FAMILY = "Roboto"
@@ -123,17 +142,23 @@ except Exception:
     def java_method(sig):
         return lambda f: f
 
-# Luxury Gold Theme Palette (Zero Red)
-COLOR_BG = [0.055, 0.055, 0.075, 1.0]        # Deep Obsidian #0E0E13
-COLOR_SURFACE = [0.10, 0.10, 0.13, 1.0]      # Card Surface #1A1A21
-COLOR_SURFACE_ALT = [0.13, 0.13, 0.17, 1.0]  # Secondary Card #21212B
-COLOR_BORDER = [0.18, 0.18, 0.23, 1.0]       # Subtle Border #2E2E3B
-COLOR_GOLD = [0.83, 0.69, 0.22, 1.0]         # Primary Gold #D4AF37
-COLOR_GOLD_LIGHT = [0.90, 0.76, 0.35, 1.0]   # Gold Hover #E5C158
-COLOR_GOLD_DARK = [0.65, 0.52, 0.14, 1.0]    # Gold Accent Border
-COLOR_TEXT_WHITE = [0.96, 0.96, 0.98, 1.0]   # Main Text
-COLOR_TEXT_MUTED = [0.60, 0.60, 0.67, 1.0]   # Muted Text
-COLOR_GREEN = [0.20, 0.78, 0.45, 1.0]        # Success Badge #33C773
+# v3.0.0 Nothing OS / DeerFlow Hardware Minimalism Palette
+COLOR_BG = [0.043, 0.043, 0.051, 1.0]         # Matte Charcoal Canvas #0B0B0D
+COLOR_NAV_BG = [0.055, 0.055, 0.063, 0.98]    # Matte Bottom Nav #0E0E10
+COLOR_SURFACE = [0.078, 0.078, 0.086, 1.0]    # Bento Tile Surface #141416
+COLOR_SURFACE_ALT = [0.055, 0.055, 0.063, 1.0]  # Recessed Well #0E0E10
+COLOR_SURFACE_BTN = [0.110, 0.110, 0.125, 1.0]  # Quiet Button Surface #1C1C20
+COLOR_BORDER = [0.137, 0.137, 0.157, 1.0]     # Hairline Border #232328
+COLOR_BORDER_STRONG = [0.208, 0.208, 0.243, 1.0]  # Strong Border #35353E
+COLOR_SIGNAL = [0.902, 0.231, 0.180, 1.0]     # Signal Red-Orange #E63B2E
+COLOR_SIGNAL_LIGHT = [0.949, 0.298, 0.247, 1.0]  # Pressed Signal #F24C3F
+COLOR_GOLD = [0.949, 0.949, 0.941, 1.0]       # Crisp Warm White Selection #F2F2F0
+COLOR_GOLD_LIGHT = [0.875, 0.875, 0.867, 1.0] # Pressed White #DFDFDD
+COLOR_GOLD_DARK = [0.208, 0.208, 0.243, 1.0]
+COLOR_TEXT_WHITE = [0.949, 0.949, 0.941, 1.0] # Primary Ink #F2F2F0
+COLOR_TEXT_MUTED = [0.557, 0.557, 0.600, 1.0] # Technical Gray #8E8E99 (>= 5.5:1)
+COLOR_GREEN = [0.204, 0.827, 0.600, 1.0]      # Semantic Saved #34D399
+COLOR_DANGER = [0.902, 0.231, 0.180, 1.0]     # Semantic Error #E63B2E
 
 
 # Vector Icon for crisp navigation rendering
@@ -193,8 +218,8 @@ class VectorIcon(Widget):
 
 # Reusable Styled Components
 class CardBox(BoxLayout):
-    """Luxury card container with rounded corners and subtle border, optimized for 120 FPS scrolling."""
-    def __init__(self, bg_color=COLOR_SURFACE, border_color=COLOR_BORDER, radius=12, **kwargs):
+    """Matte hardware bento tile with 18dp rounded corners and 1dp hairline border."""
+    def __init__(self, bg_color=COLOR_SURFACE, border_color=COLOR_BORDER, radius=18, **kwargs):
         super().__init__(**kwargs)
         self.bg_color = bg_color
         self.border_color = border_color
@@ -217,50 +242,110 @@ class CardBox(BoxLayout):
         self.rect_bg.size = (max(0, self.size[0] - dp(2)), max(0, self.size[1] - dp(2)))
 
 
+class StudioProgressBar(Widget):
+    """Nothing OS / DeerFlow dot-matrix LED progress meter (20 micro-dots)."""
+    def __init__(self, max=100, value=0, **kwargs):
+        kwargs.setdefault('size_hint_y', None)
+        kwargs.setdefault('height', dp(18))
+        super().__init__(**kwargs)
+        self._max = max
+        self._value = value
+        self.bind(pos=self._redraw, size=self._redraw)
+
+    @property
+    def value(self):
+        return self._value
+
+    @value.setter
+    def value(self, val):
+        self._value = max(0.0, min(float(self._max), float(val)))
+        self._redraw()
+
+    def _redraw(self, *args):
+        self.canvas.clear()
+        cols = 20
+        ratio = (self._value / self._max) if self._max else 0.0
+        lit = int(round(ratio * cols))
+        w = max(dp(40), self.width)
+        pad_x = dp(6)
+        step = (w - 2 * pad_x) / max(1, cols - 1)
+        cy = self.y + self.height / 2.0
+        with self.canvas:
+            for i in range(cols):
+                cx = self.x + pad_x + i * step
+                if lit > 0 and i < lit:
+                    if i >= max(0, lit - 2):
+                        Color(*COLOR_SIGNAL)
+                    else:
+                        Color(*COLOR_TEXT_WHITE)
+                    r = dp(3.0)
+                else:
+                    Color(0.18, 0.18, 0.21, 1.0)
+                    r = dp(2.2)
+                Ellipse(pos=(cx - r, cy - r), size=(r * 2, r * 2))
+
+
 class GoldButton(ButtonBehavior, BoxLayout):
-    """Modern gold touch button with zero-latency tactile feedback."""
-    def __init__(self, text="", is_outline=False, height_dp=48, tooltip="", **kwargs):
+    """Hardware minimalist pill button (signal red-orange CTA, crisp white active, or matte dark secondary)."""
+    def __init__(self, text="", is_outline=False, is_signal=False, height_dp=46, radius_dp=14, font_name=None, tooltip="", **kwargs):
         kwargs['size_hint_y'] = None
         kwargs['height'] = dp(height_dp)
         super().__init__(**kwargs)
         self.text = text
         self.is_outline = is_outline
+        self.is_signal = is_signal
+        self.radius_dp = radius_dp
         self.orientation = "horizontal"
-        self.padding = [dp(8), dp(4)]
+        self.padding = [dp(10), dp(4)]
 
-        self.normal_bg = [0.12, 0.12, 0.15, 1.0] if is_outline else COLOR_GOLD
-        self.pressed_bg = [0.22, 0.20, 0.16, 1.0] if is_outline else COLOR_GOLD_LIGHT
-        self.border_col = COLOR_GOLD if is_outline else [0, 0, 0, 0]
+        self._compute_colors()
 
         with self.canvas.before:
             self.canvas_bg = Color(*self.normal_bg)
-            self.rect_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self.rect_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(self.radius_dp)])
             self.canvas_border = Color(*self.border_col)
             self.line_border = Line(
-                rounded_rectangle=(self.pos[0], self.pos[1], max(1, self.size[0]), max(1, self.size[1]), dp(10)),
-                width=dp(1.2) if is_outline else 0.001
+                rounded_rectangle=(self.pos[0], self.pos[1], max(1, self.size[0]), max(1, self.size[1]), dp(self.radius_dp)),
+                width=dp(1.0) if self.is_outline else 0.001
             )
         self.bind(pos=self._update_canvas, size=self._update_canvas)
 
         self.lbl = Label(
             text=self.text,
-            font_name=FONT_FAMILY,
-            font_size="13sp",
+            font_name=font_name or (FONT_DOT if self.is_signal else FONT_FAMILY),
+            font_size="14sp" if self.is_signal else "12.5sp",
             bold=True,
-            color=COLOR_GOLD if is_outline else [0.08, 0.08, 0.09, 1.0],
+            color=self.text_col,
             halign="center",
             valign="middle"
         )
         self.lbl.bind(size=self.lbl.setter('text_size'))
         self.add_widget(self.lbl)
 
+    def _compute_colors(self):
+        if self.is_signal:
+            self.normal_bg = COLOR_SIGNAL
+            self.pressed_bg = COLOR_SIGNAL_LIGHT
+            self.border_col = [0, 0, 0, 0]
+            self.text_col = [1.0, 1.0, 1.0, 1.0]
+        elif self.is_outline:
+            self.normal_bg = COLOR_SURFACE_BTN
+            self.pressed_bg = [0.16, 0.16, 0.19, 1.0]
+            self.border_col = COLOR_BORDER_STRONG
+            self.text_col = COLOR_TEXT_WHITE
+        else:
+            self.normal_bg = COLOR_GOLD
+            self.pressed_bg = COLOR_GOLD_LIGHT
+            self.border_col = [0, 0, 0, 0]
+            self.text_col = [0.043, 0.043, 0.051, 1.0]
+
     def _update_canvas(self, *args):
         self.rect_bg.pos = self.pos
         self.rect_bg.size = self.size
         w = max(1, self.size[0])
         h = max(1, self.size[1])
-        self.line_border.rounded_rectangle = (self.pos[0], self.pos[1], w, h, dp(10))
-        self.line_border.width = dp(1.2) if self.is_outline else 0.001
+        self.line_border.rounded_rectangle = (self.pos[0], self.pos[1], w, h, dp(self.radius_dp))
+        self.line_border.width = dp(1.0) if self.is_outline else 0.001
 
     def on_press(self):
         self.canvas_bg.rgba = self.pressed_bg
@@ -285,12 +370,10 @@ class GoldButton(ButtonBehavior, BoxLayout):
 
     def set_outline(self, is_outline):
         self.is_outline = is_outline
-        self.normal_bg = [0.12, 0.12, 0.15, 1.0] if is_outline else COLOR_GOLD
-        self.pressed_bg = [0.22, 0.20, 0.16, 1.0] if is_outline else COLOR_GOLD_LIGHT
-        self.border_col = COLOR_GOLD if is_outline else [0, 0, 0, 0]
+        self._compute_colors()
         self.canvas_border.rgba = self.border_col
         self.canvas_bg.rgba = self.normal_bg
-        self.lbl.color = COLOR_GOLD if is_outline else [0.08, 0.08, 0.09, 1.0]
+        self.lbl.color = self.text_col
         self._update_canvas()
 
     def set_text(self, text):
@@ -299,35 +382,33 @@ class GoldButton(ButtonBehavior, BoxLayout):
 
 
 class IconButton(ButtonBehavior, BoxLayout):
-    """
-    Square luxury button with embedded vector icon.
-    Matches the dark & gold theme of the app perfectly.
-    """
-    def __init__(self, icon_type="pause", is_outline=True, height_dp=52, width_dp=52, tooltip="", **kwargs):
+    """Circular hardware transport icon button (Pause / Stop)."""
+    def __init__(self, icon_type="pause", is_outline=True, height_dp=48, width_dp=48, tooltip="", **kwargs):
         kwargs['size_hint'] = (None, None)
         kwargs['size'] = (dp(width_dp), dp(height_dp))
         super().__init__(**kwargs)
         self.icon_type = icon_type
         self.is_outline = is_outline
+        self.radius_dp = height_dp / 2.0
         self.orientation = "horizontal"
         self.padding = dp(4)
 
-        self.normal_bg = [0.12, 0.12, 0.15, 1.0] if is_outline else COLOR_GOLD
-        self.pressed_bg = [0.22, 0.20, 0.16, 1.0] if is_outline else COLOR_GOLD_LIGHT
-        self.border_col = COLOR_GOLD if is_outline else [0, 0, 0, 0]
+        self.normal_bg = COLOR_SURFACE_ALT if is_outline else COLOR_SIGNAL
+        self.pressed_bg = [0.16, 0.16, 0.19, 1.0] if is_outline else COLOR_SIGNAL_LIGHT
+        self.border_col = COLOR_BORDER_STRONG if is_outline else [0, 0, 0, 0]
 
         with self.canvas.before:
             self.canvas_bg = Color(*self.normal_bg)
-            self.rect_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(10)])
+            self.rect_bg = RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(self.radius_dp)])
             self.canvas_border = Color(*self.border_col)
             self.line_border = Line(
-                rounded_rectangle=(self.pos[0], self.pos[1], max(1, self.size[0]), max(1, self.size[1]), dp(10)),
-                width=dp(1.2) if is_outline else 0.001
+                rounded_rectangle=(self.pos[0], self.pos[1], max(1, self.size[0]), max(1, self.size[1]), dp(self.radius_dp)),
+                width=dp(1.0) if is_outline else 0.001
             )
         self.bind(pos=self._update_canvas, size=self._update_canvas)
 
         self.anchor = AnchorLayout(anchor_x="center", anchor_y="center")
-        self.v_icon = VectorIcon(icon_type=self.icon_type, is_active=True, size_px=22)
+        self.v_icon = VectorIcon(icon_type=self.icon_type, is_active=True, size_px=18)
         self.anchor.add_widget(self.v_icon)
         self.add_widget(self.anchor)
 
@@ -336,8 +417,8 @@ class IconButton(ButtonBehavior, BoxLayout):
         self.rect_bg.size = self.size
         w = max(1, self.size[0])
         h = max(1, self.size[1])
-        self.line_border.rounded_rectangle = (self.pos[0], self.pos[1], w, h, dp(10))
-        self.line_border.width = dp(1.2) if self.is_outline else 0.001
+        self.line_border.rounded_rectangle = (self.pos[0], self.pos[1], w, h, dp(self.radius_dp))
+        self.line_border.width = dp(1.0) if self.is_outline else 0.001
 
     def set_icon(self, icon_type):
         self.icon_type = icon_type
@@ -405,8 +486,8 @@ class NavButton(ButtonBehavior, BoxLayout):
         self.v_icon.set_active(active)
         Animation.stop_all(self.pill_col)
         if active:
-            Animation(rgba=[0.83, 0.69, 0.22, 0.18], duration=0.18, t='out_quad').start(self.pill_col)
-            self.lbl_text.color = COLOR_GOLD
+            Animation(rgba=[1.0, 1.0, 1.0, 0.12], duration=0.16, t='out_quad').start(self.pill_col)
+            self.lbl_text.color = COLOR_TEXT_WHITE
         else:
             Animation(rgba=[0, 0, 0, 0], duration=0.14).start(self.pill_col)
             self.lbl_text.color = COLOR_TEXT_MUTED
@@ -435,29 +516,25 @@ class HomeScreen(Screen):
 
         root = BoxLayout(orientation="vertical", padding=[dp(16), dp(44), dp(16), dp(78)], spacing=dp(12))
 
-        # Header with Logo Icon (Safe from notch / status bar)
-        hdr = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(50), spacing=dp(10))
-        if os.path.exists(ICON_GOLD_PATH):
-            hdr_icon = Image(source=ICON_GOLD_PATH, size_hint=(None, None), size=(dp(38), dp(38)))
-            hdr.add_widget(hdr_icon)
-
+        # Nothing-Style Dot-Matrix Header (Safe from notch / status bar)
+        hdr = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(52), spacing=dp(10))
         hdr_text = BoxLayout(orientation="vertical", spacing=dp(2))
         lbl_brand = Label(
             text="UNIVERSAL DOWNLOADER",
-            font_name=FONT_FAMILY,
-            font_size="16.5sp",
+            font_name=FONT_DOT,
+            font_size="19sp",
             bold=True,
-            color=COLOR_GOLD,
+            color=COLOR_TEXT_WHITE,
             size_hint_y=None,
-            height=dp(24),
+            height=dp(28),
             halign="left",
             valign="middle"
         )
         lbl_brand.bind(size=lbl_brand.setter('text_size'))
         lbl_sub = Label(
-            text="YouTube · Instagram · TikTok · X · Facebook · Reddit",
+            text="Ready  ·  YouTube, Facebook, Instagram, TikTok, X  ·  v3.0",
             font_name=FONT_FAMILY,
-            font_size="10.5sp",
+            font_size="10sp",
             color=COLOR_TEXT_MUTED,
             size_hint_y=None,
             height=dp(18),
@@ -482,47 +559,57 @@ class HomeScreen(Screen):
         content = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12))
         content.bind(minimum_height=content.setter('height'))
 
-        # Input Card
-        card_input = CardBox(orientation="vertical", padding=dp(12), spacing=dp(10), size_hint_y=None)
+        # Bento Tile 01: SOURCE
+        card_input = CardBox(orientation="vertical", padding=dp(14), spacing=dp(10), size_hint_y=None)
         card_input.bind(minimum_height=card_input.setter('height'))
         lbl_in_title = Label(
-            text="MEDIA LINK",
+            text="01  SOURCE",
             font_name=FONT_FAMILY,
-            font_size="11.5sp",
-            bold=True,
+            font_size="10.5sp",
             color=COLOR_TEXT_MUTED,
             size_hint_y=None,
-            height=dp(20),
+            height=dp(18),
             halign="left",
             valign="middle"
         )
         lbl_in_title.bind(size=lbl_in_title.setter('text_size'))
         card_input.add_widget(lbl_in_title)
 
+        input_wrap = CardBox(
+            bg_color=COLOR_SURFACE_ALT,
+            border_color=COLOR_BORDER,
+            radius=12,
+            padding=[dp(4), dp(2)],
+            size_hint_y=None,
+            height=dp(46)
+        )
         self.input_url = TextInput(
-            hint_text="Paste video, reel, post, or playlist link...",
+            hint_text="Paste a link...",
             font_name=FONT_FAMILY,
-            font_size="13sp",
+            font_size="12.5sp",
             multiline=False,
             size_hint_y=None,
-            height=dp(44),
-            background_color=COLOR_SURFACE_ALT,
+            height=dp(42),
+            background_normal="",
+            background_active="",
+            background_color=[0, 0, 0, 0],
             foreground_color=COLOR_TEXT_WHITE,
-            cursor_color=COLOR_GOLD,
-            padding=[dp(10), dp(10)]
+            hint_text_color=COLOR_TEXT_MUTED,
+            cursor_color=COLOR_SIGNAL,
+            padding=[dp(10), dp(11)]
         )
         self.input_url.bind(text=self.on_url_text_change)
-        card_input.add_widget(self.input_url)
+        input_wrap.add_widget(self.input_url)
+        card_input.add_widget(input_wrap)
 
-        # Quick Actions Toolbar (PASTE | INSPECT | CLEAR)
         actions_row = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(38))
-        self.btn_paste = GoldButton(text="PASTE", is_outline=True, height_dp=38, size_hint_x=0.34, tooltip="Paste link from clipboard and automatically inspect it.")
+        self.btn_paste = GoldButton(text="Paste", is_outline=True, height_dp=38, radius_dp=12, size_hint_x=0.34)
         self.btn_paste.bind(on_release=self.action_paste)
 
-        self.btn_inspect = GoldButton(text="INSPECT", is_outline=False, height_dp=38, size_hint_x=0.42, tooltip="Inspect link metadata, duration, track count, and size.")
+        self.btn_inspect = GoldButton(text="Check", is_outline=True, height_dp=38, radius_dp=12, size_hint_x=0.40)
         self.btn_inspect.bind(on_release=self.action_inspect)
 
-        self.btn_clear = GoldButton(text="CLEAR", is_outline=True, height_dp=38, size_hint_x=0.24, tooltip="Clear URL input box and reset inspection results.")
+        self.btn_clear = GoldButton(text="Clear", is_outline=True, height_dp=38, radius_dp=12, size_hint_x=0.26)
         self.btn_clear.bind(on_release=self.action_clear_input)
 
         actions_row.add_widget(self.btn_paste)
@@ -585,19 +672,18 @@ class HomeScreen(Screen):
         self.card_inspect.add_widget(row_chips)
         content.add_widget(self.card_inspect)
 
-        # Luxury Output Format Specification Card
-        card_format = CardBox(orientation="vertical", padding=dp(12), spacing=dp(8), size_hint_y=None)
+        # Bento Tile 02: FORMAT
+        card_format = CardBox(orientation="vertical", padding=dp(14), spacing=dp(10), size_hint_y=None)
         card_format.bind(minimum_height=card_format.setter('height'))
 
-        row_fmt_head = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(34), spacing=dp(8))
+        row_fmt_head = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(32), spacing=dp(8))
         lbl_fmt_head = Label(
-            text="OUTPUT PROFILE",
+            text="02  FORMAT",
             font_name=FONT_FAMILY,
-            font_size="11.5sp",
-            bold=True,
+            font_size="10.5sp",
             color=COLOR_TEXT_MUTED,
             size_hint_x=None,
-            width=dp(130),
+            width=dp(120),
             halign="left",
             valign="middle"
         )
@@ -605,14 +691,13 @@ class HomeScreen(Screen):
         row_fmt_head.add_widget(lbl_fmt_head)
         row_fmt_head.add_widget(Widget())
 
-        # Gold Segmented Switcher (VIDEO / AUDIO)
-        box_switcher = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint=(None, None), size=(dp(160), dp(32)))
-        self.btn_mode_video = GoldButton(text="VIDEO", is_outline=False, height_dp=32, size_hint=(None, None), size=(dp(77), dp(32)), tooltip="Switch to MP4 Video quality profiles.")
-        self.btn_mode_video.lbl.font_size = "11.5sp"
+        box_switcher = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint=(None, None), size=(dp(156), dp(30)))
+        self.btn_mode_video = GoldButton(text="Video", is_outline=False, height_dp=30, radius_dp=15, size_hint=(None, None), size=(dp(75), dp(30)))
+        self.btn_mode_video.lbl.font_size = "11sp"
         self.btn_mode_video.bind(on_release=lambda *_: self.switch_mode("video"))
 
-        self.btn_mode_audio = GoldButton(text="AUDIO", is_outline=True, height_dp=32, size_hint=(None, None), size=(dp(77), dp(32)), tooltip="Switch to MP3 & M4A Audio profiles.")
-        self.btn_mode_audio.lbl.font_size = "11.5sp"
+        self.btn_mode_audio = GoldButton(text="Audio", is_outline=True, height_dp=30, radius_dp=15, size_hint=(None, None), size=(dp(75), dp(30)))
+        self.btn_mode_audio.lbl.font_size = "11sp"
         self.btn_mode_audio.bind(on_release=lambda *_: self.switch_mode("audio"))
 
         box_switcher.add_widget(self.btn_mode_video)
@@ -657,50 +742,57 @@ class HomeScreen(Screen):
 
         content.add_widget(card_format)
 
-        # Download HUD / Progress Card
-        self.card_progress = CardBox(orientation="vertical", padding=dp(12), spacing=dp(8), size_hint_y=None)
+        # Bento Tile 03: TRANSFER (Dot-Matrix LED Progress)
+        self.card_progress = CardBox(orientation="vertical", padding=dp(14), spacing=dp(8), size_hint_y=None)
         self.card_progress.bind(minimum_height=self.card_progress.setter('height'))
-        
+
+        row_tr_head = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(24))
+        lbl_tr_tag = Label(text="03  TRANSFER", font_name=FONT_FAMILY, font_size="10.5sp", color=COLOR_TEXT_MUTED, size_hint_x=0.6, halign="left", valign="middle")
+        lbl_tr_tag.bind(size=lbl_tr_tag.setter('text_size'))
+        self.lbl_pct = Label(text="0%", font_name=FONT_DOT, font_size="16sp", bold=True, color=COLOR_SIGNAL, size_hint_x=0.4, halign="right", valign="middle")
+        self.lbl_pct.bind(size=self.lbl_pct.setter('text_size'))
+        row_tr_head.add_widget(lbl_tr_tag)
+        row_tr_head.add_widget(self.lbl_pct)
+
         self.lbl_progress_status = Label(
-            text="Ready to download",
+            text="Ready",
             font_name=FONT_FAMILY,
-            font_size="12sp",
-            color=COLOR_TEXT_MUTED,
+            font_size="11.5sp",
+            color=COLOR_TEXT_WHITE,
             size_hint_y=None,
-            height=dp(22),
+            height=dp(20),
             halign="left",
             valign="middle"
         )
         self.lbl_progress_status.bind(size=self.lbl_progress_status.setter('text_size'))
 
-        self.bar_progress = ProgressBar(max=100, value=0, size_hint_y=None, height=dp(12))
-        
-        row_hud = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(22))
-        self.lbl_pct = Label(text="0%", font_name=FONT_FAMILY, font_size="11.5sp", bold=True, color=COLOR_GOLD, size_hint_x=0.3, halign="left", valign="middle")
-        self.lbl_pct.bind(size=self.lbl_pct.setter('text_size'))
-        self.lbl_speed = Label(text="SPEED: --", font_name=FONT_FAMILY, font_size="11sp", color=COLOR_TEXT_MUTED, size_hint_x=0.4, valign="middle")
-        self.lbl_eta = Label(text="ETA: --", font_name=FONT_FAMILY, font_size="11sp", color=COLOR_TEXT_MUTED, size_hint_x=0.3, halign="right", valign="middle")
+        self.bar_progress = StudioProgressBar(max=100, value=0, size_hint_y=None, height=dp(18))
+
+        row_hud = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(20))
+        self.lbl_speed = Label(text="SPEED: --", font_name=FONT_FAMILY, font_size="10sp", color=COLOR_TEXT_MUTED, size_hint_x=0.5, halign="left", valign="middle")
+        self.lbl_speed.bind(size=self.lbl_speed.setter('text_size'))
+        self.lbl_eta = Label(text="ETA: --", font_name=FONT_FAMILY, font_size="10sp", color=COLOR_TEXT_MUTED, size_hint_x=0.5, halign="right", valign="middle")
         self.lbl_eta.bind(size=self.lbl_eta.setter('text_size'))
-        row_hud.add_widget(self.lbl_pct)
         row_hud.add_widget(self.lbl_speed)
         row_hud.add_widget(self.lbl_eta)
 
+        self.card_progress.add_widget(row_tr_head)
         self.card_progress.add_widget(self.lbl_progress_status)
         self.card_progress.add_widget(self.bar_progress)
         self.card_progress.add_widget(row_hud)
         content.add_widget(self.card_progress)
 
-        # Action Row: Smaller START DOWNLOAD + Pause + Terminate
-        self.row_download_actions = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(52))
+        # Hardware Transport Row: Signal Red-Orange DOWNLOAD Pill + Circular Pause / Stop
+        self.row_download_actions = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(50))
 
-        self.btn_download = GoldButton(text="START DOWNLOAD", is_outline=False, height_dp=52, tooltip="Start downloading the inspected media to your device storage.")
-        self.btn_download.lbl.font_size = "13.5sp"
+        self.btn_download = GoldButton(text="DOWNLOAD", is_outline=False, is_signal=True, height_dp=50, radius_dp=25)
+        self.btn_download.lbl.font_size = "15sp"
         self.btn_download.bind(on_release=self.action_start_download)
 
-        self.btn_pause = IconButton(icon_type="pause", is_outline=True, height_dp=52, width_dp=52, tooltip="Pause or resume active download.")
+        self.btn_pause = IconButton(icon_type="pause", is_outline=True, height_dp=50, width_dp=50)
         self.btn_pause.bind(on_release=self.action_toggle_pause)
 
-        self.btn_terminate = IconButton(icon_type="terminate", is_outline=True, height_dp=52, width_dp=52, tooltip="Cancel and terminate active download.")
+        self.btn_terminate = IconButton(icon_type="terminate", is_outline=True, height_dp=50, width_dp=50)
         self.btn_terminate.bind(on_release=self.action_terminate_download)
 
         self.row_download_actions.add_widget(self.btn_download)
@@ -798,8 +890,8 @@ class HomeScreen(Screen):
         url = self.input_url.text.strip()
         if not url:
             return
-        self.btn_inspect.set_text("CHECKING...")
-        self.badge_platform.text = "INSPECTING LINK..."
+        self.btn_inspect.set_text("Checking")
+        self.badge_platform.text = "Checking link..."
 
         def worker():
             try:
@@ -815,7 +907,7 @@ class HomeScreen(Screen):
         try:
             self.active_analysis = res
             self.single_cache = res
-            self.btn_inspect.set_text("INSPECT")
+            self.btn_inspect.set_text("Check")
             
             # Configure badge
             badge_txt = f"VERIFIED {res['platform'].upper()}"
@@ -846,7 +938,7 @@ class HomeScreen(Screen):
 
     def on_inspect_error(self, err):
         try:
-            self.btn_inspect.set_text("INSPECT")
+            self.btn_inspect.set_text("Check")
             self.badge_platform.text = "INSPECTION FAILED"
             clean_err = str(err)
             if "CERTIFICATE_VERIFY_FAILED" in clean_err or "CertificateVerifyError" in clean_err:
@@ -1009,7 +1101,7 @@ class HomeScreen(Screen):
                     full_path = os.path.join(staging_dir, f"{filename_base}.{ext_target}")
 
                     try:
-                        Clock.schedule_once(lambda dt, n=filename_base, p=full_path, f=self.selected_format: self.app_ref.manager_screen.add_item(n, "⏳ Downloading...", p, f), 0)
+                        Clock.schedule_once(lambda dt, n=filename_base, p=full_path, f=self.selected_format: self.app_ref.manager_screen.add_item(n, "Downloading", p, f), 0)
                     except Exception:
                         pass
 
@@ -1034,18 +1126,16 @@ class HomeScreen(Screen):
                         except Exception:
                             pass
 
+                    desktop_ffmpeg = None
                     if IS_ANDROID:
-                        # Android: native pre-muxed single stream with robust fallback
-                        if self.selected_format == "video_720":
-                            fmt_str = 'best[height<=720][ext=mp4]/best[height<=720]/best[ext=mp4]/best'
-                        elif self.selected_format == "video_480":
-                            fmt_str = 'best[height<=480][ext=mp4]/best[height<=480]/best[ext=mp4]/best'
-                        elif self.selected_format == "video_1080":
-                            fmt_str = 'best[height<=1080][ext=mp4]/best[height<=1080]/best[ext=mp4]/best'
-                        elif is_video:
-                            fmt_str = 'best[ext=mp4]/best'
+                        # Android: native pre-muxed single stream preferring H.264 + AAC with audio
+                        if is_video:
+                            fmt_opts = engine.build_video_format_options(self.selected_format, has_ffmpeg=False)
+                            fmt_str = fmt_opts['format']
+                            fmt_sort = fmt_opts['format_sort']
                         else:
                             fmt_str = 'bestaudio[ext=m4a]/bestaudio[ext=mp3]/bestaudio/best'
+                            fmt_sort = None
 
                         opts = {
                             'quiet': True,
@@ -1063,17 +1153,21 @@ class HomeScreen(Screen):
                                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
                             }
                         }
+                        if fmt_sort:
+                            opts['format_sort'] = fmt_sort
                     else:
-                        # Desktop simulator: use progressive or muxing
+                        # Desktop simulator: detect FFmpeg for universal H.264 + AAC-LC compatibility
+                        import shutil
+                        desktop_ffmpeg = shutil.which("ffmpeg")
+                        if not desktop_ffmpeg:
+                            try:
+                                import imageio_ffmpeg
+                                desktop_ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+                            except Exception:
+                                desktop_ffmpeg = None
+
                         if is_video:
-                            if self.selected_format == "video_720":
-                                fmt_str = 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best'
-                            elif self.selected_format == "video_480":
-                                fmt_str = 'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best'
-                            elif self.selected_format == "video_1080":
-                                fmt_str = 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best'
-                            else:
-                                fmt_str = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best'
+                            fmt_opts = engine.build_video_format_options(self.selected_format, has_ffmpeg=bool(desktop_ffmpeg))
                             opts = {
                                 'quiet': True,
                                 'no_warnings': True,
@@ -1082,7 +1176,8 @@ class HomeScreen(Screen):
                                         'player_client': ['android', 'ios', 'web']
                                     }
                                 },
-                                'format': fmt_str,
+                                'format': fmt_opts['format'],
+                                'format_sort': fmt_opts['format_sort'],
                                 'merge_output_format': 'mp4',
                                 'outtmpl': os.path.join(staging_dir, f"{filename_base}.%(ext)s"),
                                 'overwrites': True,
@@ -1091,6 +1186,8 @@ class HomeScreen(Screen):
                                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
                                 }
                             }
+                            if desktop_ffmpeg:
+                                opts['ffmpeg_location'] = desktop_ffmpeg
                         else:
                             postprocessors = [{'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3' if self.selected_format != 'm4a' else 'm4a', 'preferredquality': bitrate}]
                             opts = {
@@ -1110,6 +1207,8 @@ class HomeScreen(Screen):
                                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
                                 }
                             }
+                            if desktop_ffmpeg:
+                                opts['ffmpeg_location'] = desktop_ffmpeg
 
                     import yt_dlp
                     with yt_dlp.YoutubeDL(opts) as ydl:
@@ -1117,10 +1216,13 @@ class HomeScreen(Screen):
                         actual_path = ydl.prepare_filename(info) if info else ""
                         if not actual_path or not os.path.exists(actual_path):
                             for f in os.listdir(staging_dir):
-                                if f.startswith(filename_base):
+                                if f.startswith(filename_base) and not f.endswith(('.part', '.ytdl')):
                                     actual_path = os.path.join(staging_dir, f)
                                     break
                         real_path = actual_path if (actual_path and os.path.exists(actual_path)) else full_path
+
+                    if is_video and not IS_ANDROID and desktop_ffmpeg and real_path and os.path.exists(real_path):
+                        engine.ensure_compatible_mp4(real_path, desktop_ffmpeg)
 
                     if real_path and os.path.exists(real_path):
                         mime_type = "video/mp4" if is_video else ("audio/mp4" if self.selected_format == "m4a" else "audio/mpeg")
@@ -1155,7 +1257,7 @@ class HomeScreen(Screen):
             self.is_paused = False
             self.pause_event.set()
             self.btn_pause.set_icon("pause")
-            self.btn_download.set_text("START DOWNLOAD")
+            self.btn_download.set_text("DOWNLOAD")
             self.lbl_progress_status.text = f"Init error: {str(e)[:45]}"
 
     def update_progress_ui(self, pct, speed, eta):
@@ -1175,7 +1277,7 @@ class HomeScreen(Screen):
             self.is_paused = False
             self.pause_event.set()
             self.btn_pause.set_icon("pause")
-            self.btn_download.set_text("START DOWNLOAD")
+            self.btn_download.set_text("DOWNLOAD")
             self.bar_progress.value = 100
             self.lbl_pct.text = "100%"
             self.lbl_progress_status.text = f"Saved: {name[:35]}"
@@ -1187,7 +1289,7 @@ class HomeScreen(Screen):
                 is_vid = any(p_str.endswith(ext) or n_str.endswith(ext) for ext in ('.mp4', '.mkv', '.webm', '.avi', '.mov')) or getattr(self, 'selected_format', '') == 'video'
                 fmt_tag = "MP4" if is_vid else "MP3"
                 engine.add_to_history(name, full_path, fmt_tag)
-                self.app_ref.manager_screen.add_item(name, "✓ Saved", full_path, fmt_tag)
+                self.app_ref.manager_screen.add_item(name, "Saved", full_path, fmt_tag)
                 self.app_ref.manager_screen.mark_completed(name, full_path)
             except Exception:
                 pass
@@ -1208,7 +1310,7 @@ class HomeScreen(Screen):
             self.is_paused = False
             self.pause_event.set()
             self.btn_pause.set_icon("pause")
-            self.btn_download.set_text("START DOWNLOAD")
+            self.btn_download.set_text("DOWNLOAD")
             self.bar_progress.value = 0
             self.lbl_pct.text = "0%"
             self.lbl_progress_status.text = "Download cancelled"
@@ -1227,7 +1329,7 @@ class HomeScreen(Screen):
             self.is_paused = False
             self.pause_event.set()
             self.btn_pause.set_icon("pause")
-            self.btn_download.set_text("START DOWNLOAD")
+            self.btn_download.set_text("DOWNLOAD")
             clean_err = str(err)
             if "CERTIFICATE_VERIFY_FAILED" in clean_err or "CertificateVerifyError" in clean_err:
                 clean_err = "SSL certificate verification failed"
@@ -1294,11 +1396,11 @@ class ManagerScreen(Screen):
         # Header
         hdr = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(40))
         lbl_brand = Label(
-            text="DOWNLOAD MANAGER",
-            font_name=FONT_FAMILY,
-            font_size="17sp",
+            text="04  LIBRARY",
+            font_name=FONT_DOT,
+            font_size="19sp",
             bold=True,
-            color=COLOR_GOLD,
+            color=COLOR_TEXT_WHITE,
             halign="left"
         )
         lbl_brand.bind(size=lbl_brand.setter('text_size'))
@@ -1316,22 +1418,29 @@ class ManagerScreen(Screen):
         self.list_layout = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(10))
         self.list_layout.bind(minimum_height=self.list_layout.setter('height'))
 
-        self.lbl_empty = Label(
-            text="No downloads yet.\nMedia downloaded in this app will appear here.",
+        # Actionable Empty State (with direct navigation back to Downloader)
+        self.lbl_empty = BoxLayout(orientation="vertical", spacing=dp(12), size_hint_y=None, height=dp(150), padding=[dp(16), dp(24), dp(16), dp(8)])
+        lbl_empty_text = Label(
+            text="No downloads yet.\nPaste a link in Downloader to save video or audio.",
             font_name=FONT_FAMILY,
             font_size="13sp",
             color=COLOR_TEXT_MUTED,
             size_hint_y=None,
-            height=dp(100),
-            halign="center"
+            height=dp(52),
+            halign="center",
+            valign="middle"
         )
-        self.lbl_empty.bind(size=self.lbl_empty.setter('text_size'))
+        lbl_empty_text.bind(size=lbl_empty_text.setter('text_size'))
+        btn_go_home = GoldButton(text="Go to Downloader", is_outline=False, height_dp=42)
+        btn_go_home.bind(on_release=lambda *_: self.app_ref.switch_screen("home", direction="right") if self.app_ref else None)
+        self.lbl_empty.add_widget(lbl_empty_text)
+        self.lbl_empty.add_widget(btn_go_home)
         self.list_layout.add_widget(self.lbl_empty)
 
         scroll.add_widget(self.list_layout)
         root.add_widget(scroll)
 
-        btn_clear = GoldButton(text="CLEAR LIST", is_outline=True, height_dp=42, tooltip="Clears the download history list from display.")
+        btn_clear = GoldButton(text="Clear list", is_outline=True, height_dp=42, tooltip="Clear download history from this list.")
         btn_clear.bind(on_release=self.clear_all)
         root.add_widget(btn_clear)
 
@@ -1360,7 +1469,7 @@ class ManagerScreen(Screen):
                 path = it.get("path", "")
                 fmt = it.get("format", "MP4")
                 if name and name not in self.items_data:
-                    self.add_item(name, "✓ Saved", path, fmt, animate=False)
+                    self.add_item(name, "Saved", path, fmt, animate=False)
                     self.mark_completed(name, path)
         except Exception:
             pass
@@ -1401,10 +1510,10 @@ class ManagerScreen(Screen):
             row_top.add_widget(lbl_status)
             card.add_widget(row_top)
 
-            row_actions = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(34))
-            btn_open = GoldButton(text="OPEN FILE", is_outline=True, height_dp=34, size_hint_x=0.5, tooltip="Opens this media file in your default player.")
+            row_actions = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(36))
+            btn_open = GoldButton(text="Open", is_outline=True, height_dp=36, size_hint_x=0.5, tooltip="Open this media file in your default player.")
             btn_open.bind(on_release=lambda x, n=name: self.open_item_file(n))
-            btn_folder = GoldButton(text="FOLDER", is_outline=True, height_dp=34, size_hint_x=0.5, tooltip="Opens the folder containing this file in file manager.")
+            btn_folder = GoldButton(text="Folder", is_outline=True, height_dp=36, size_hint_x=0.5, tooltip="Open the folder containing this file.")
             btn_folder.bind(on_release=lambda x, n=name: self.open_item_folder(n))
             row_actions.add_widget(btn_open)
             row_actions.add_widget(btn_folder)
@@ -1424,7 +1533,7 @@ class ManagerScreen(Screen):
     def mark_completed(self, name, full_path):
         try:
             if name in self.items_data:
-                self.items_data[name]["status_lbl"].text = "✓ Saved"
+                self.items_data[name]["status_lbl"].text = "Saved"
                 self.items_data[name]["status_lbl"].color = COLOR_GREEN
                 self.items_data[name]["path"] = full_path
         except Exception:
@@ -1433,8 +1542,8 @@ class ManagerScreen(Screen):
     def mark_failed(self, name):
         try:
             if name in self.items_data:
-                self.items_data[name]["status_lbl"].text = "✕ Failed"
-                self.items_data[name]["status_lbl"].color = [0.8, 0.4, 0.4, 1.0]
+                self.items_data[name]["status_lbl"].text = "Failed"
+                self.items_data[name]["status_lbl"].color = COLOR_DANGER
         except Exception:
             pass
 
@@ -1897,11 +2006,11 @@ class SettingsScreen(Screen):
         # Header
         hdr = BoxLayout(orientation="horizontal", size_hint_y=None, height=dp(40))
         lbl_brand = Label(
-            text="SETTINGS",
-            font_name=FONT_FAMILY,
-            font_size="17sp",
+            text="05  SETTINGS",
+            font_name=FONT_DOT,
+            font_size="19sp",
             bold=True,
-            color=COLOR_GOLD,
+            color=COLOR_TEXT_WHITE,
             halign="left"
         )
         lbl_brand.bind(size=lbl_brand.setter('text_size'))
@@ -1924,11 +2033,11 @@ class SettingsScreen(Screen):
         card_dest.bind(minimum_height=card_dest.setter('height'))
 
         lbl_dest_head = Label(
-            text="DOWNLOAD LOCATION",
+            text="Download location",
             font_name=FONT_FAMILY,
-            font_size="12sp",
+            font_size="12.5sp",
             bold=True,
-            color=COLOR_GOLD,
+            color=COLOR_TEXT_WHITE,
             size_hint_y=None,
             height=dp(20),
             halign="left",
@@ -1938,6 +2047,7 @@ class SettingsScreen(Screen):
         card_dest.add_widget(lbl_dest_head)
 
         current_dest = self.cfg.get("download_dir", engine.get_default_download_dir())
+        path_wrap = CardBox(bg_color=COLOR_SURFACE_ALT, border_color=COLOR_BORDER, radius=10, padding=[dp(4), dp(2)], size_hint_y=None, height=dp(44))
         self.lbl_active_path = TextInput(
             text=engine.uri_to_display_name(current_dest),
             font_name=FONT_FAMILY,
@@ -1945,18 +2055,21 @@ class SettingsScreen(Screen):
             readonly=True,
             multiline=False,
             size_hint_y=None,
-            height=dp(44),
-            background_color=COLOR_SURFACE_ALT,
+            height=dp(40),
+            background_normal="",
+            background_active="",
+            background_color=[0, 0, 0, 0],
             foreground_color=COLOR_TEXT_WHITE,
-            cursor_color=COLOR_GOLD,
+            cursor_color=COLOR_TEXT_WHITE,
             padding=[dp(10), dp(10)]
         )
-        card_dest.add_widget(self.lbl_active_path)
+        path_wrap.add_widget(self.lbl_active_path)
+        card_dest.add_widget(path_wrap)
 
         row_path_acts = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(44))
-        btn_select_path = GoldButton(text="SELECT PATH", is_outline=False, height_dp=44, size_hint_x=0.5, tooltip="Open file explorer to select active download folder.")
+        btn_select_path = GoldButton(text="Choose folder", is_outline=False, height_dp=44, size_hint_x=0.5, tooltip="Select active download folder.")
         btn_select_path.bind(on_release=self.open_folder_picker)
-        btn_restore_default = GoldButton(text="RESTORE TO DEFAULT", is_outline=True, height_dp=44, size_hint_x=0.5, tooltip="Restore default public download folder.")
+        btn_restore_default = GoldButton(text="Reset default", is_outline=True, height_dp=44, size_hint_x=0.5, tooltip="Restore default Downloads folder.")
         btn_restore_default.bind(on_release=self.restore_default)
         row_path_acts.add_widget(btn_select_path)
         row_path_acts.add_widget(btn_restore_default)
@@ -1965,14 +2078,14 @@ class SettingsScreen(Screen):
         content.add_widget(card_dest)
 
         # Transition Style Card
-        card_trans = CardBox(orientation="vertical", padding=dp(12), spacing=dp(8), size_hint_y=None)
+        card_trans = CardBox(orientation="vertical", padding=dp(14), spacing=dp(10), size_hint_y=None)
         card_trans.bind(minimum_height=card_trans.setter('height'))
         lbl_trans_head = Label(
-            text="SCREEN TRANSITION STYLE",
+            text="Screen transitions",
             font_name=FONT_FAMILY,
-            font_size="11.5sp",
+            font_size="12.5sp",
             bold=True,
-            color=COLOR_TEXT_MUTED,
+            color=COLOR_TEXT_WHITE,
             size_hint_y=None,
             height=dp(20),
             halign="left",
@@ -1981,16 +2094,46 @@ class SettingsScreen(Screen):
         lbl_trans_head.bind(size=lbl_trans_head.setter('text_size'))
         card_trans.add_widget(lbl_trans_head)
 
-        row_trans = BoxLayout(orientation="horizontal", spacing=dp(6), size_hint_y=None, height=dp(38))
+        row_trans = BoxLayout(orientation="horizontal", spacing=dp(8), size_hint_y=None, height=dp(40))
         cur_style = self.cfg.get("transition_style", "slide")
-        self.btn_t_slide = GoldButton(text="DIRECTIONAL SLIDE", is_outline=(cur_style != "slide"), height_dp=34, size_hint_x=0.5, tooltip="Smooth directional sliding based on tab order.")
-        self.btn_t_fade = GoldButton(text="SILK CROSSFADE", is_outline=(cur_style != "fade"), height_dp=34, size_hint_x=0.5, tooltip="Silky smooth alpha crossfade between screens.")
+        self.btn_t_slide = GoldButton(text="Slide", is_outline=(cur_style != "slide"), height_dp=38, size_hint_x=0.5, tooltip="Directional slide between tabs.")
+        self.btn_t_fade = GoldButton(text="Crossfade", is_outline=(cur_style != "fade"), height_dp=38, size_hint_x=0.5, tooltip="Subtle fade between tabs.")
         self.btn_t_slide.bind(on_release=lambda *_: self.set_transition_style("slide"))
         self.btn_t_fade.bind(on_release=lambda *_: self.set_transition_style("fade"))
         row_trans.add_widget(self.btn_t_slide)
         row_trans.add_widget(self.btn_t_fade)
         card_trans.add_widget(row_trans)
         content.add_widget(card_trans)
+
+        # Version & Compatibility Info Card
+        card_about = CardBox(orientation="vertical", padding=dp(14), spacing=dp(4), size_hint_y=None)
+        card_about.bind(minimum_height=card_about.setter('height'))
+        lbl_ver = Label(
+            text="Universal Downloader v3.0.0",
+            font_name=FONT_FAMILY,
+            font_size="12.5sp",
+            bold=True,
+            color=COLOR_TEXT_WHITE,
+            size_hint_y=None,
+            height=dp(20),
+            halign="left",
+            valign="middle"
+        )
+        lbl_ver.bind(size=lbl_ver.setter('text_size'))
+        lbl_compat = Label(
+            text="Downloads H.264 MP4 streams so files play smoothly and open cleanly in video editors.",
+            font_name=FONT_FAMILY,
+            font_size="10.5sp",
+            color=COLOR_TEXT_MUTED,
+            size_hint_y=None,
+            height=dp(36),
+            halign="left",
+            valign="middle"
+        )
+        lbl_compat.bind(size=lbl_compat.setter('text_size'))
+        card_about.add_widget(lbl_ver)
+        card_about.add_widget(lbl_compat)
+        content.add_widget(card_about)
 
         scroll.add_widget(content)
         root.add_widget(scroll)
@@ -2081,14 +2224,14 @@ class UniversalDownloaderMobileApp(App):
             pos_hint={'x': 0, 'y': 0},
             padding=[dp(16), dp(4)],
             spacing=dp(10),
-            bg_color=[0.08, 0.08, 0.11, 0.98],
+            bg_color=COLOR_NAV_BG,
             border_color=COLOR_BORDER,
             radius=0
         )
 
         self.nav_home = NavButton(title="Downloader", icon_type="download", target_screen="home", app_ref=self, tooltip="Go to primary media link downloader screen.")
-        self.nav_mgr = NavButton(title="Manager", icon_type="manager", target_screen="manager", app_ref=self, tooltip="View and manage downloaded media files on your device.")
-        self.nav_set = NavButton(title="Settings", icon_type="settings", target_screen="settings", app_ref=self, tooltip="Configure download folder, duplicate filtering, and preferences.")
+        self.nav_mgr = NavButton(title="Downloads", icon_type="manager", target_screen="manager", app_ref=self, tooltip="View and manage downloaded media files on your device.")
+        self.nav_set = NavButton(title="Settings", icon_type="settings", target_screen="settings", app_ref=self, tooltip="Configure download folder and app preferences.")
 
         self.nav_bar.add_widget(self.nav_home)
         self.nav_bar.add_widget(self.nav_mgr)
@@ -2101,6 +2244,8 @@ class UniversalDownloaderMobileApp(App):
         Window.bind(on_touch_down=self._on_window_touch_down)
         Window.bind(on_touch_move=self._on_window_touch_move)
         Window.bind(on_touch_up=self._on_window_touch_up)
+        # Native Android back button / gesture handler: return to Downloader before exiting
+        Window.bind(on_keyboard=self._on_android_back)
 
         Clock.schedule_once(self.check_android_share_intent, 0.5)
 
@@ -2260,6 +2405,15 @@ class UniversalDownloaderMobileApp(App):
                 self.switch_screen(prev_screen, direction="right")
             return False
 
+        return False
+
+    def _on_android_back(self, window, key, *args):
+        """Intercept Android Back / Esc key on secondary tabs and return to Downloader instead of killing the app."""
+        if key == 27:
+            curr = getattr(self.sm, 'current', 'home')
+            if curr != "home":
+                self.switch_screen("home", direction="right")
+                return True
         return False
 
     def switch_screen(self, screen_name, direction=None):

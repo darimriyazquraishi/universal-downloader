@@ -381,8 +381,8 @@ class TestBuildozerAndWorkflowPaths(unittest.TestCase):
         # Architecture & IDs
         self.assertEqual(app.get("package.name"), "universaldownloader")
         self.assertEqual(app.get("package.domain"), "com.universalmedia")
-        self.assertEqual(app.get("version"), "2.2.0")
-        self.assertEqual(app.get("android.numeric_version"), "20200")
+        self.assertEqual(app.get("version"), "3.0.0")
+        self.assertEqual(app.get("android.numeric_version"), "30000")
         self.assertEqual(app.get("source.dir"), ".")
 
         # Target API compliance: dynamically verify target API requirement >= 36 (Android 16)
@@ -1252,8 +1252,8 @@ class TestV220ActionButtonsAndExplorerChooser(unittest.TestCase):
             content = f.read()
         self.assertIn("android.extra_manifest_xml", content)
         self.assertIn("assets/extra_manifest.xml", content)
-        self.assertIn("version = 2.2.0", content)
-        self.assertIn("android.numeric_version = 20200", content)
+        self.assertIn("version = 3.0.0", content)
+        self.assertIn("android.numeric_version = 30000", content)
 
     def test_home_screen_pause_and_terminate_buttons(self):
         import main
@@ -1309,10 +1309,15 @@ class TestDesktopV220Parity(unittest.TestCase):
         self.assertTrue(os.path.exists(gui_path))
         with open(gui_path, "r", encoding="utf-8") as f:
             content = f.read()
-        self.assertIn('text="v2.2.0"', content)
+        self.assertIn('text="v3.0.0"', content)
         self.assertIn('MUKA', content)
 
     def test_desktop_app_methods_and_pause_logic(self):
+        try:
+            import customtkinter  # noqa: F401
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Desktop GUI dependencies (customtkinter/Pillow) are not installed in this environment")
         import gui_app
         import threading
         from unittest.mock import MagicMock
@@ -1370,6 +1375,132 @@ class TestDesktopV220Parity(unittest.TestCase):
         self.assertIsNotNone(app.icon_pause)
         self.assertIsNotNone(app.icon_resume)
         self.assertIsNotNone(app.icon_terminate)
+
+
+class TestUniversalVideoCompatibility(unittest.TestCase):
+    """Verify H.264 + AAC-LC + portrait resolution compatibility for After Effects and all players."""
+
+    def test_build_video_format_options_desktop_prefers_h264_and_portrait_res(self):
+        opts_1080 = engine.build_video_format_options("video_1080", has_ffmpeg=True)
+        self.assertIn("res:1080", opts_1080["format_sort"])
+        self.assertIn("vcodec:h264", opts_1080["format_sort"])
+        self.assertIn("acodec:aac", opts_1080["format_sort"])
+        self.assertNotIn("height<=1080", opts_1080["format"])
+
+        opts_best = engine.build_video_format_options("best", has_ffmpeg=True)
+        self.assertEqual(opts_best["format_sort"][0], "res")
+        self.assertIn("vcodec:h264", opts_best["format_sort"])
+
+    def test_build_video_format_options_android_prefers_premuxed_h264_with_audio(self):
+        opts = engine.build_video_format_options("video_1080", has_ffmpeg=False)
+        self.assertEqual(opts["format_sort"][0], "vcodec:h264")
+        self.assertIn("vcodec^=avc1", opts["format"])
+        self.assertIn("acodec!=none", opts["format"])
+        self.assertNotIn("bestvideo+", opts["format"])
+
+    def test_ensure_compatible_mp4_transcodes_av1_and_he_aac(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample = os.path.join(tmpdir, "reel.mp4")
+            with open(sample, "wb") as f:
+                f.write(b"fake-av1-data")
+
+            av1_probe = {
+                "vcodec": "av1",
+                "pix_fmt": "yuv420p",
+                "acodec": "aac",
+                "acodec_profile": "he-aac",
+            }
+            captured_cmds = []
+
+            def fake_run(cmd, *args, **kwargs):
+                captured_cmds.append(cmd)
+                # Write simulated transcoded file at tmp_out (last arg)
+                with open(cmd[-1], "wb") as out_f:
+                    out_f.write(b"converted-h264-aac-lc")
+                m = MagicMock()
+                m.returncode = 0
+                m.stderr = ""
+                return m
+
+            with patch("downloader_engine.probe_media_streams", return_value=av1_probe), \
+                 patch("subprocess.run", side_effect=fake_run):
+                ok = engine.ensure_compatible_mp4(sample, "ffmpeg")
+                self.assertTrue(ok)
+                self.assertEqual(len(captured_cmds), 1)
+                cmd = captured_cmds[0]
+                self.assertIn("libx264", cmd)
+                self.assertIn("yuv420p", cmd)
+                self.assertIn("aac_low", cmd)
+                self.assertIn("+faststart", cmd)
+                with open(sample, "rb") as f:
+                    self.assertEqual(f.read(), b"converted-h264-aac-lc")
+
+    def test_ensure_compatible_mp4_stream_copies_native_h264_aac_lc(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample = os.path.join(tmpdir, "good.mp4")
+            with open(sample, "wb") as f:
+                f.write(b"native-h264-data")
+
+            h264_probe = {
+                "vcodec": "h264",
+                "pix_fmt": "yuv420p",
+                "acodec": "aac",
+                "acodec_profile": "lc",
+            }
+            captured_cmds = []
+
+            def fake_run(cmd, *args, **kwargs):
+                captured_cmds.append(cmd)
+                with open(cmd[-1], "wb") as out_f:
+                    out_f.write(b"faststart-h264-data")
+                m = MagicMock()
+                m.returncode = 0
+                m.stderr = ""
+                return m
+
+            with patch("downloader_engine.probe_media_streams", return_value=h264_probe), \
+                 patch("subprocess.run", side_effect=fake_run):
+                ok = engine.ensure_compatible_mp4(sample, "ffmpeg", force_faststart=True)
+                self.assertTrue(ok)
+                cmd = captured_cmds[0]
+                self.assertNotIn("libx264", cmd)
+                self.assertIn("-c:v", cmd)
+                self.assertEqual(cmd[cmd.index("-c:v") + 1], "copy")
+                self.assertEqual(cmd[cmd.index("-c:a") + 1], "copy")
+                self.assertIn("+faststart", cmd)
+
+
+class TestV300DesignAndBackButton(unittest.TestCase):
+    """Verify v3.0.0 anti-slop design discipline and Android back-button navigation."""
+
+    def test_android_back_button_returns_to_home_before_exiting(self):
+        import main
+        app = main.UniversalDownloaderMobileApp.__new__(main.UniversalDownloaderMobileApp)
+        app.sm = MagicMock()
+        app.switch_screen = MagicMock()
+
+        # On secondary tab (manager): pressing Back navigates to home and consumes event
+        app.sm.current = "manager"
+        consumed = app._on_android_back(None, 27)
+        self.assertTrue(consumed)
+        app.switch_screen.assert_called_once_with("home", direction="right")
+
+        # On home tab: pressing Back allows system exit (returns False)
+        app.switch_screen.reset_mock()
+        app.sm.current = "home"
+        consumed_home = app._on_android_back(None, 27)
+        self.assertFalse(consumed_home)
+        app.switch_screen.assert_not_called()
+
+    def test_no_section_numbers_or_decorative_slop_in_ui(self):
+        for fname in ("gui_app.py", "main.py"):
+            with open(os.path.join(REPO_ROOT, fname), "r", encoding="utf-8") as f:
+                src = f.read()
+            self.assertNotIn("01 / SOURCE LINK", src)
+            self.assertNotIn("02 / OUTPUT SPECIFICATION", src)
+            self.assertNotIn("03 / SAVE LOCATION", src)
+            self.assertNotIn("◆ INFO", src)
+            self.assertNotIn("⏳ Downloading", src)
 
 
 

@@ -1,9 +1,12 @@
 import os
 import sys
 import re
+import math
 import time
 import json
 import shutil
+import ctypes
+import subprocess
 import threading
 import unicodedata
 import queue
@@ -12,6 +15,7 @@ import yt_dlp
 import customtkinter as ctk
 import tkinter as tk
 from tkinter import filedialog, messagebox
+from downloader_engine import build_video_format_options, ensure_compatible_mp4
 
 # Resolve base directory (PyInstaller bundled vs source)
 if getattr(sys, 'frozen', False):
@@ -251,8 +255,182 @@ def clean_url(url, remove_playlist=False):
     except Exception:
         return url
 
-# Primary Font Configuration
-FONT_FAMILY = "Sebino Soft Regular"
+# Register bundled Nothing-style dot-matrix (Doto) & industrial monospace (IBM Plex Mono) fonts privately on Windows
+def _register_bundled_fonts():
+    font_dir = os.path.join(BASE_DIR, "assets", "fonts")
+    if not os.path.isdir(font_dir):
+        font_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
+    loaded = []
+    if sys.platform == "win32" and os.path.isdir(font_dir):
+        try:
+            for fname in ("Doto-Bold.ttf", "IBMPlexMono-Regular.ttf", "IBMPlexMono-SemiBold.ttf"):
+                fpath = os.path.join(font_dir, fname)
+                if os.path.exists(fpath):
+                    ctypes.windll.gdi32.AddFontResourceExW(fpath, 0x10, 0)
+                    loaded.append(fname)
+        except Exception:
+            pass
+    return loaded
+
+_LOADED_FONTS = _register_bundled_fonts()
+FONT_DOT = "Doto ExtraBold" if "Doto-Bold.ttf" in _LOADED_FONTS else "Consolas"
+FONT_DOT_SEMI = "Doto SemiBold" if "Doto-Bold.ttf" in _LOADED_FONTS else "Consolas"
+FONT_FAMILY = "IBM Plex Mono" if "IBMPlexMono-Regular.ttf" in _LOADED_FONTS else "Consolas"
+FONT_FAMILY_BOLD = "IBM Plex Mono SemiBold" if "IBMPlexMono-SemiBold.ttf" in _LOADED_FONTS else FONT_FAMILY
+
+
+class DotMatrixDial(tk.Canvas):
+    """Nothing OS / DeerFlow dot-matrix circular progress dial with centered Doto readout."""
+    def __init__(self, master, size=144, bg="#141416", **kwargs):
+        super().__init__(master, width=size, height=size, bg=bg, highlightthickness=0, bd=0, **kwargs)
+        self.dial_size = size
+        self.bg_col = bg
+        self.pct = 0.0
+        self.state_text = "READY"
+        self.is_active = False
+        self.is_paused = False
+        self.draw()
+
+    def set_progress(self, pct, state_text=None, active=None, paused=None):
+        self.pct = max(0.0, min(100.0, float(pct)))
+        if state_text is not None:
+            self.state_text = state_text
+        if active is not None:
+            self.is_active = active
+        if paused is not None:
+            self.is_paused = paused
+        self.draw()
+
+    def draw(self):
+        self.delete("all")
+        cx = self.dial_size / 2.0
+        cy = self.dial_size / 2.0
+        outer_r = self.dial_size * 0.43
+        inner_r = self.dial_size * 0.34
+        outer_n = 32
+        inner_n = 20
+
+        lit_outer = int(round((self.pct / 100.0) * outer_n))
+        lit_inner = int(round((self.pct / 100.0) * inner_n))
+
+        # Outer dot ring
+        for i in range(outer_n):
+            ang = -math.pi / 2.0 + (2.0 * math.pi * i / outer_n)
+            x = cx + outer_r * math.cos(ang)
+            y = cy + outer_r * math.sin(ang)
+            if lit_outer > 0 and i < lit_outer:
+                if i >= max(0, lit_outer - 3):
+                    col = "#E63B2E" if not self.is_paused else "#F59E0B"
+                else:
+                    col = "#F2F2F0"
+                r = 2.4
+            else:
+                col = "#2A2A30"
+                r = 1.9
+            self.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="")
+
+        # Inner dot ring
+        for i in range(inner_n):
+            ang = -math.pi / 2.0 + (2.0 * math.pi * i / inner_n)
+            x = cx + inner_r * math.cos(ang)
+            y = cy + inner_r * math.sin(ang)
+            if lit_inner > 0 and i < lit_inner:
+                col = "#E63B2E" if (i == lit_inner - 1 and not self.is_paused) else "#B4B4BC"
+                r = 1.8
+            else:
+                col = "#202026"
+                r = 1.4
+            self.create_oval(x - r, y - r, x + r, y + r, fill=col, outline="")
+
+        # Centered dot-matrix percentage readout
+        pct_str = f"{int(round(self.pct))}%"
+        self.create_text(
+            cx, cy - 6, text=pct_str,
+            fill="#F2F2F0",
+            font=(FONT_DOT, 22, "bold")
+        )
+        # Micro state label below percentage
+        st_col = "#E63B2E" if self.is_active and not self.is_paused else ("#F59E0B" if self.is_paused else "#787882")
+        self.create_text(
+            cx, cy + 18, text=self.state_text.upper(),
+            fill=st_col,
+            font=(FONT_FAMILY, 8)
+        )
+
+
+class DotMatrixBars(tk.Canvas):
+    """Nothing OS / DeerFlow dot-matrix bar meter (16x5 LED micro-dots)."""
+    def __init__(self, master, width=220, height=44, bg="#141416", **kwargs):
+        super().__init__(master, width=width, height=height, bg=bg, highlightthickness=0, bd=0, **kwargs)
+        self.w = width
+        self.h = height
+        self.pct = 0.0
+        self.active = False
+        self.profile = [2, 3, 5, 3, 4, 5, 4, 2, 3, 4, 5, 3, 2, 4, 3, 5]
+        self.draw()
+
+    def set_progress(self, pct, active=False):
+        self.pct = max(0.0, min(100.0, float(pct)))
+        self.active = active
+        self.draw()
+
+    def draw(self):
+        self.delete("all")
+        cols = len(self.profile)
+        rows = 5
+        pad_x = 8
+        pad_y = 6
+        step_x = (self.w - 2 * pad_x) / max(1, cols - 1)
+        step_y = (self.h - 2 * pad_y) / max(1, rows - 1)
+        lit_cols = int(round((self.pct / 100.0) * cols))
+
+        for c in range(cols):
+            x = pad_x + c * step_x
+            peak = self.profile[c]
+            for r_idx in range(rows):
+                y = self.h - pad_y - r_idx * step_y
+                if c < lit_cols and r_idx < peak:
+                    col = "#E63B2E" if r_idx >= peak - 1 else "#E4E4E7"
+                    rad = 2.2
+                elif r_idx < peak and not self.active and self.pct == 0:
+                    col = "#24242A"
+                    rad = 1.7
+                else:
+                    col = "#1D1D22"
+                    rad = 1.5
+                self.create_oval(x - rad, y - rad, x + rad, y + rad, fill=col, outline="")
+
+
+class _FormatProxy:
+    """Thin proxy preserving combo_format.get() / set() API while using tactile 1-click quality pills."""
+    def __init__(self, initial_value):
+        self._val = initial_value
+        self._values = []
+
+    def get(self):
+        return self._val
+
+    def set(self, val):
+        self._val = val
+
+    def configure(self, values=None, **kwargs):
+        if values is not None:
+            self._values = list(values)
+
+
+class _ProgressProxy:
+    """Proxy syncing progress_bar.set(0..1) calls into both DotMatrixDial and DotMatrixBars."""
+    def __init__(self, dial, bars):
+        self.dial = dial
+        self.bars = bars
+        self._v = 0.0
+
+    def set(self, frac):
+        self._v = max(0.0, min(1.0, float(frac)))
+        pct = self._v * 100.0
+        state = "DONE" if pct >= 99.9 else ("LIVE" if pct > 0 else "READY")
+        self.dial.set_progress(pct, state_text=state, active=(0 < pct < 100), paused=False)
+        self.bars.set_progress(pct, active=(0 < pct < 100))
 
 def clean_filename(title, idx, max_len=75):
     """Sanitize title for FAT32 USB/SD MP3 player compatibility (ASCII only)."""
@@ -303,7 +481,7 @@ class CTkTooltip:
             cls._current_window = None
             cls._current_owner = None
 
-    def __init__(self, widget, text, delay_ms=2000):
+    def __init__(self, widget, text, delay_ms=650):
         self.widget = widget
         self.text = text
         self.delay_ms = delay_ms
@@ -378,14 +556,11 @@ class CTkTooltip:
         tw.wm_overrideredirect(True)
         tw.wm_attributes("-topmost", True)
 
-        frame = tk.Frame(tw, bg="#0E0E13", highlightbackground="#D4AF37", highlightthickness=1)
+        frame = tk.Frame(tw, bg="#141417", highlightbackground="#2A2A30", highlightthickness=1)
         frame.pack()
 
-        lbl_icon = tk.Label(frame, text="◆ INFO", bg="#0E0E13", fg="#D4AF37", font=(FONT_FAMILY, 9, "bold"))
-        lbl_icon.pack(side="left", padx=(10, 4), pady=6)
-
-        lbl = tk.Label(frame, text=self.text, bg="#0E0E13", fg="#F4F4F5", font=(FONT_FAMILY, 10))
-        lbl.pack(side="left", padx=(0, 12), pady=6)
+        lbl = tk.Label(frame, text=self.text, bg="#141417", fg="#E4E4E7", font=(FONT_FAMILY, 9))
+        lbl.pack(side="left", padx=10, pady=6)
 
         tw.update_idletasks()
         tip_w = tw.winfo_width()
@@ -482,598 +657,663 @@ class UniversalDownloaderApp(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_closing)
 
     def init_action_icons(self):
-        """Generate pixel-perfect luxury gold vector icons for Pause, Resume, and Terminate buttons."""
+        """Generate crisp monochrome vector icons for Pause, Resume, Terminate, and Brand mark."""
         try:
             from PIL import Image, ImageDraw
-            gold = (212, 175, 55, 255) # App theme gold (#D4AF37)
+            ink = (244, 244, 245, 255)  # High-contrast #F4F4F5
             size = 48
 
-            # 1. Pause: two rounded vertical gold bars
+            # 1. Pause: two crisp vertical bars
             img_p = Image.new('RGBA', (size, size), (0, 0, 0, 0))
             draw_p = ImageDraw.Draw(img_p)
-            draw_p.rounded_rectangle([13, 11, 20, 37], radius=3, fill=gold)
-            draw_p.rounded_rectangle([28, 11, 35, 37], radius=3, fill=gold)
-            self.icon_pause = ctk.CTkImage(light_image=img_p, dark_image=img_p, size=(18, 18))
+            draw_p.rounded_rectangle([14, 12, 20, 36], radius=2, fill=ink)
+            draw_p.rounded_rectangle([28, 12, 34, 36], radius=2, fill=ink)
+            self.icon_pause = ctk.CTkImage(light_image=img_p, dark_image=img_p, size=(16, 16))
 
-            # 2. Resume / Play: gold triangle pointing right
+            # 2. Resume / Play: crisp triangle
             img_r = Image.new('RGBA', (size, size), (0, 0, 0, 0))
             draw_r = ImageDraw.Draw(img_r)
-            draw_r.polygon([(16, 11), (37, 24), (16, 37)], fill=gold)
-            self.icon_resume = ctk.CTkImage(light_image=img_r, dark_image=img_r, size=(18, 18))
+            draw_r.polygon([(16, 12), (36, 24), (16, 36)], fill=ink)
+            self.icon_resume = ctk.CTkImage(light_image=img_r, dark_image=img_r, size=(16, 16))
 
-            # 3. Terminate: crisp diagonal cross
+            # 3. Terminate: crisp stop cross
             img_t = Image.new('RGBA', (size, size), (0, 0, 0, 0))
             draw_t = ImageDraw.Draw(img_t)
-            draw_t.line([(14, 14), (34, 34)], fill=gold, width=5)
-            draw_t.line([(34, 14), (14, 34)], fill=gold, width=5)
-            self.icon_terminate = ctk.CTkImage(light_image=img_t, dark_image=img_t, size=(18, 18))
+            draw_t.line([(15, 15), (33, 33)], fill=ink, width=4)
+            draw_t.line([(33, 15), (15, 33)], fill=ink, width=4)
+            self.icon_terminate = ctk.CTkImage(light_image=img_t, dark_image=img_t, size=(16, 16))
+
+            # 4. Brand Download Glyph (White square with black downward arrow — matches Web App header)
+            img_b = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+            draw_b = ImageDraw.Draw(img_b)
+            draw_b.rounded_rectangle([2, 2, 46, 46], radius=10, fill=(255, 255, 255, 255))
+            draw_b.line([(24, 12), (24, 30)], fill=(9, 9, 11, 255), width=4)
+            draw_b.line([(16, 23), (24, 31), (32, 23)], fill=(9, 9, 11, 255), width=4)
+            draw_b.line([(14, 36), (34, 36)], fill=(9, 9, 11, 255), width=4)
+            self.icon_brand = ctk.CTkImage(light_image=img_b, dark_image=img_b, size=(22, 22))
         except Exception:
             self.icon_pause = None
             self.icon_resume = None
             self.icon_terminate = None
+            self.icon_brand = None
 
     def create_layout(self):
         """
-        Luxurious Gold + Sebino Soft Design System:
-        - Primary typography: Sebino Soft Regular
-        - Universal support: YouTube, Facebook, Instagram, TikTok, X (Twitter), Reddit, etc.
-        - Color palette: Deep obsidian canvas (#09090B) with rich gold accents (#D4AF37, #E5C158)
-        - Clean and minimal top header
-        - Left sidebar: Dedicated Download Manager
-        - Clean Save Location section without any hardcoded buttons or paths
-        - 3-Column live telemetry HUD (Speed, ETA, Progress) in Gold
+        v3.0.0 Nothing OS / DeerFlow Modular Dot-Matrix Bento Dashboard:
+        - Matte dark charcoal canvas (#0B0B0D) + rounded bento tiles (#141416, radius 18px)
+        - Authentic bundled Doto dot-matrix display font + IBM Plex Mono technical body
+        - Signature hardware signal red-orange (#E63B2E) reserved for live status dots,
+          active dot-matrix progress ring/bars, and primary Download transport action
+        - Live DotMatrixDial + DotMatrixBars hardware telemetry widget
+        - 1-click quality pills + humanized, plain-English UI copy
         """
-        self.configure(fg_color="#09090B")
-        self.grid_rowconfigure(0, weight=0) # Header
-        self.grid_rowconfigure(1, weight=1) # Workbench
+        self.configure(fg_color="#0B0B0D")
+        self.grid_rowconfigure(0, weight=0)
+        self.grid_rowconfigure(1, weight=1)
         self.grid_columnconfigure(0, weight=1)
 
-        # Style Tokens
+        # Style Tokens (v3.0.0 Nothing / DeerFlow Hardware Minimalism)
         self.tokens = {
-            "bg": "#09090B",
-            "sidebar": "#0C0A0E",
-            "surface": "#121217",
-            "surface_elevated": "#181820",
-            "surface_hover": "#22222D",
-            "border": "#27272A",
-            "border_strong": "#3F3F46",
-            "text_primary": "#FAFAFA",
+            "bg": "#0B0B0D",
+            "sidebar": "#141416",
+            "tile": "#141416",
+            "surface": "#0E0E10",
+            "surface_elevated": "#1C1C20",
+            "surface_hover": "#25252B",
+            "border": "#232328",
+            "border_strong": "#35353E",
+            "text_primary": "#F2F2F0",
             "text_secondary": "#A1A1AA",
-            "text_muted": "#71717A",
-            # Luxurious Gold Accent Palette (No red)
-            "gold": "#D4AF37",
-            "gold_bright": "#E5C158",
-            "gold_hover": "#F0CE68",
-            "gold_dark": "#261F0E",
-            "gold_subtle": "#17140B",
-            "gold_border": "#63501E",
-            "gold_border_bright": "#D4AF37",
-            "gold_text_dark": "#0E0C06",
-            "emerald": "#10B981",
-            "cyan": "#06B6D4",
+            "text_muted": "#7D7D88",
+            # Primary selection pill (crisp white) & hardware signal red-orange
+            "accent": "#F2F2F0",
+            "accent_hover": "#DFDFDD",
+            "accent_text_dark": "#0B0B0D",
+            "signal": "#E63B2E",
+            "signal_hover": "#F24C3F",
+            "signal_subtle": "#261312",
+            "signal_border": "#6E241E",
+            # Semantic states
+            "emerald": "#34D399",
             "amber": "#F59E0B",
-            "pill_bg": "#16161D",
+            "danger": "#E63B2E",
+            "danger_subtle": "#261312",
+            "danger_border": "#6E241E",
+            # Compatibility aliases
+            "gold": "#F2F2F0",
+            "gold_bright": "#F2F2F0",
+            "gold_hover": "#DFDFDD",
+            "gold_dark": "#25252B",
+            "gold_subtle": "#1C1C20",
+            "gold_border": "#232328",
+            "gold_border_bright": "#35353E",
+            "gold_text_dark": "#0B0B0D",
+            "cyan": "#A1A1AA",
+            "pill_bg": "#1C1C20",
         }
 
-        # ---------------- 1. TOP HEADER ----------------
-        top_bar = ctk.CTkFrame(
-            self, height=52, corner_radius=0,
-            fg_color=self.tokens["bg"],
-            border_width=1, border_color=self.tokens["border"]
-        )
-        top_bar.grid(row=0, column=0, sticky="ew")
+        # ---------------- 1. TOP DOT-MATRIX HEADER ----------------
+        top_bar = ctk.CTkFrame(self, height=64, corner_radius=0, fg_color=self.tokens["bg"], border_width=0)
+        top_bar.grid(row=0, column=0, sticky="ew", padx=20, pady=(12, 4))
         top_bar.grid_columnconfigure(1, weight=1)
         top_bar.grid_propagate(False)
 
-        # Brand Mark
-        brand_frame = ctk.CTkFrame(top_bar, fg_color="transparent")
-        brand_frame.grid(row=0, column=0, padx=18, pady=9, sticky="w")
+        brand_col = ctk.CTkFrame(top_bar, fg_color="transparent")
+        brand_col.grid(row=0, column=0, sticky="w")
 
-        try:
-            from PIL import Image
-            if os.path.exists(ICON_PNG):
-                logo_pil = Image.open(ICON_PNG)
-                self.logo_ctk_image = ctk.CTkImage(light_image=logo_pil, dark_image=logo_pil, size=(22, 22))
-                lbl_logo = ctk.CTkLabel(brand_frame, text="", image=self.logo_ctk_image)
-            else:
-                lbl_logo = ctk.CTkLabel(brand_frame, text="⚡", font=ctk.CTkFont(size=15))
-        except Exception:
-            lbl_logo = ctk.CTkLabel(brand_frame, text="⚡", font=ctk.CTkFont(size=15))
-        lbl_logo.pack(side="left", padx=(0, 8))
-
-        lbl_title = ctk.CTkLabel(
-            brand_frame, text="UNIVERSAL DOWNLOADER",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
+        ctk.CTkLabel(
+            brand_col, text="UNIVERSAL DOWNLOADER",
+            font=ctk.CTkFont(family=FONT_DOT, size=22, weight="bold"),
             text_color=self.tokens["text_primary"]
-        )
-        lbl_title.pack(side="left")
+        ).pack(anchor="w")
 
-        lbl_tag = ctk.CTkLabel(
-            brand_frame, text="· YOUTUBE, MUKA, IG, TIKTOK, FB, X & 1000+ SITES",
+        sub_row = ctk.CTkFrame(brand_col, fg_color="transparent")
+        sub_row.pack(anchor="w", pady=(1, 0))
+
+        self.header_dot = tk.Canvas(sub_row, width=10, height=10, bg=self.tokens["bg"], highlightthickness=0, bd=0)
+        self.header_dot.pack(side="left", padx=(0, 6), pady=(2, 0))
+        self._header_dot_oval = self.header_dot.create_oval(2, 2, 8, 8, fill=self.tokens["signal"], outline="")
+
+        self.lbl_header_status = ctk.CTkLabel(
+            sub_row, text="Ready  ·  YouTube, Facebook, Instagram, TikTok, X, MUKA",
             font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             text_color=self.tokens["text_muted"]
         )
-        lbl_tag.pack(side="left", padx=8)
+        self.lbl_header_status.pack(side="left")
 
-        # Right side: Minimal version mark
-        lbl_ver = ctk.CTkLabel(
-            top_bar, text="v2.2.0",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
-            text_color=self.tokens["text_muted"]
-        )
-        lbl_ver.grid(row=0, column=2, padx=18, pady=9, sticky="e")
-
-        # ---------------- 2. WORKBENCH ----------------
-        workbench = ctk.CTkFrame(self, corner_radius=0, fg_color=self.tokens["bg"])
-        workbench.grid(row=1, column=0, sticky="nsew")
-        workbench.grid_rowconfigure(0, weight=1)
-        workbench.grid_columnconfigure(0, weight=0) # Sidebar: Download Manager
-        workbench.grid_columnconfigure(1, weight=1) # Main Viewport
-
-        # ---------------- LEFT SIDEBAR: DOWNLOAD MANAGER ----------------
-        sidebar = ctk.CTkFrame(
-            workbench, width=280, corner_radius=0,
-            fg_color=self.tokens["sidebar"],
+        ver_pill = ctk.CTkFrame(
+            top_bar, corner_radius=12,
+            fg_color=self.tokens["tile"],
             border_width=1, border_color=self.tokens["border"]
         )
-        sidebar.grid(row=0, column=0, sticky="nsew")
+        ver_pill.grid(row=0, column=2, sticky="e")
+        ctk.CTkLabel(
+            ver_pill, text="v3.0.0",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_secondary"]
+        ).pack(padx=12, pady=4)
+
+        # ---------------- 2. MODULAR BENTO WORKBENCH ----------------
+        workbench = ctk.CTkFrame(self, corner_radius=0, fg_color=self.tokens["bg"])
+        workbench.grid(row=1, column=0, sticky="nsew", padx=20, pady=(4, 18))
+        workbench.grid_rowconfigure(0, weight=1)
+        workbench.grid_columnconfigure(0, weight=0)  # Left Bento Tile: 04 LIBRARY
+        workbench.grid_columnconfigure(1, weight=1)  # Right Bento Stack: 01, 02/03, 05
+
+        # ---------------- BENTO TILE 04: LIBRARY (LEFT COLUMN) ----------------
+        sidebar = ctk.CTkFrame(
+            workbench, width=292, corner_radius=18,
+            fg_color=self.tokens["tile"],
+            border_width=1, border_color=self.tokens["border"]
+        )
+        sidebar.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
         sidebar.grid_propagate(False)
         sidebar.grid_rowconfigure(1, weight=1)
         sidebar.grid_columnconfigure(0, weight=1)
 
-        # Header for Download Manager
         dm_header = ctk.CTkFrame(sidebar, fg_color="transparent")
-        dm_header.grid(row=0, column=0, sticky="ew", padx=14, pady=(16, 8))
+        dm_header.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
         dm_header.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
-            dm_header, text="DOWNLOAD MANAGER",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            text_color=self.tokens["gold"]
+            dm_header, text="04  LIBRARY",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_muted"]
         ).grid(row=0, column=0, sticky="w")
 
         self.lbl_dm_count = ctk.CTkLabel(
-            dm_header, text="0 items",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
-            text_color=self.tokens["text_muted"]
+            dm_header, text="00",
+            font=ctk.CTkFont(family=FONT_DOT, size=18, weight="bold"),
+            text_color=self.tokens["text_primary"]
         )
         self.lbl_dm_count.grid(row=0, column=1, sticky="e")
 
-        # Scrollable List of Downloads
         self.scroll_manager = ctk.CTkScrollableFrame(
             sidebar, corner_radius=0,
             fg_color="transparent",
-            scrollbar_button_color=self.tokens["surface_elevated"],
-            scrollbar_button_hover_color=self.tokens["gold_dark"]
+            scrollbar_button_color="#26262C",
+            scrollbar_button_hover_color="#3A3A44"
         )
-        self.scroll_manager.grid(row=1, column=0, sticky="nsew", padx=6, pady=4)
+        self.scroll_manager.grid(row=1, column=0, sticky="nsew", padx=8, pady=4)
         self.scroll_manager.grid_columnconfigure(0, weight=1)
 
-        # Empty State Label
         self.lbl_dm_empty = ctk.CTkLabel(
-            self.scroll_manager, text="No active downloads yet.\nPaste any video or audio link to start.",
+            self.scroll_manager, text="Nothing saved yet.\nPaste a link to start.",
             font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             text_color=self.tokens["text_muted"], justify="center"
         )
-        self.lbl_dm_empty.pack(pady=40)
+        self.lbl_dm_empty.pack(pady=56)
 
-        # Bottom Actions in Download Manager
-        dm_footer = ctk.CTkFrame(
-            sidebar, corner_radius=4,
-            fg_color=self.tokens["surface"],
-            border_width=1, border_color=self.tokens["border"]
-        )
-        dm_footer.grid(row=2, column=0, sticky="ew", padx=12, pady=14)
+        dm_footer = ctk.CTkFrame(sidebar, corner_radius=0, fg_color="transparent")
+        dm_footer.grid(row=2, column=0, sticky="ew", padx=14, pady=(6, 14))
+        dm_footer.grid_columnconfigure(0, weight=1)
+        dm_footer.grid_columnconfigure(1, weight=0)
 
         btn_open_folder = ctk.CTkButton(
-            dm_footer, text="OPEN DOWNLOADS", height=32, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border"],
-            text_color=self.tokens["gold_bright"],
+            dm_footer, text="Open folder", height=34, corner_radius=17,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
+            fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
+            border_width=1, border_color=self.tokens["border"],
+            text_color=self.tokens["text_primary"],
             command=self.open_current_destination
         )
-        btn_open_folder.pack(fill="x", padx=8, pady=(8, 4))
-        CTkTooltip(btn_open_folder, "Open the current downloads folder in Windows File Explorer.")
+        btn_open_folder.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        CTkTooltip(btn_open_folder, "Open your downloads folder.")
 
         btn_clear_dm = ctk.CTkButton(
-            dm_footer, text="CLEAR LIST", height=26, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+            dm_footer, text="Clear", width=62, height=34, corner_radius=17,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             fg_color="transparent", hover_color=self.tokens["surface_elevated"],
+            border_width=1, border_color=self.tokens["border"],
             text_color=self.tokens["text_muted"],
             command=self.clear_manager_list
         )
-        btn_clear_dm.pack(fill="x", padx=8, pady=(0, 8))
-        CTkTooltip(btn_clear_dm, "Clear completed items from the download manager list.")
+        btn_clear_dm.grid(row=0, column=1)
+        CTkTooltip(btn_clear_dm, "Clear items from this list.")
 
-        # ---------------- MAIN CONTENT VIEWPORT ----------------
-        main_viewport = ctk.CTkFrame(workbench, corner_radius=0, fg_color=self.tokens["bg"])
-        main_viewport.grid(row=0, column=1, sticky="nsew")
-        main_viewport.grid_columnconfigure(0, weight=1)
-        main_viewport.grid_rowconfigure(0, weight=0) # Controls section
-        main_viewport.grid_rowconfigure(1, weight=1) # Activity & Terminal section
+        # ---------------- RIGHT BENTO STACK ----------------
+        right_stack = ctk.CTkFrame(workbench, corner_radius=0, fg_color="transparent")
+        right_stack.grid(row=0, column=1, sticky="nsew")
+        right_stack.grid_columnconfigure(0, weight=1)
+        right_stack.grid_rowconfigure(0, weight=0)  # Tile 01: SOURCE
+        right_stack.grid_rowconfigure(1, weight=0)  # Row 2: Tile 02 (FORMAT) + Tile 03 (TRANSFER)
+        right_stack.grid_rowconfigure(2, weight=1)  # Tile 05: LOG
 
-        # --- UPPER CONTROLS SECTION ---
-        controls_panel = ctk.CTkFrame(main_viewport, corner_radius=0, fg_color=self.tokens["bg"])
-        controls_panel.grid(row=0, column=0, sticky="ew", padx=24, pady=(16, 8))
-        controls_panel.grid_columnconfigure(0, weight=1)
+        # -------- BENTO TILE 01: SOURCE LINK --------
+        tile_source = ctk.CTkFrame(
+            right_stack, corner_radius=18,
+            fg_color=self.tokens["tile"],
+            border_width=1, border_color=self.tokens["border"]
+        )
+        tile_source.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        tile_source.grid_columnconfigure(0, weight=1)
 
-        # 1. URL Input Block
+        src_hdr = ctk.CTkFrame(tile_source, fg_color="transparent")
+        src_hdr.pack(fill="x", padx=18, pady=(14, 8))
+
         ctk.CTkLabel(
-            controls_panel, text="01 / SOURCE LINK (YOUTUBE, INSTAGRAM, TIKTOK, FACEBOOK, X & MORE)",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            src_hdr, text="01  SOURCE",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             text_color=self.tokens["text_muted"]
-        ).pack(anchor="w", pady=(0, 6))
+        ).pack(side="left")
 
-        url_row = ctk.CTkFrame(controls_panel, fg_color="transparent")
-        url_row.pack(fill="x", pady=(0, 10))
+        self.lbl_an_badge = ctk.CTkLabel(
+            src_hdr, text="Waiting for a link",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_muted"]
+        )
+        self.lbl_an_badge.pack(side="right")
+
+        self.url_row = ctk.CTkFrame(tile_source, fg_color="transparent")
+        self.url_row.pack(fill="x", padx=18, pady=(0, 14))
+        url_row = self.url_row
 
         self.entry_url = ctk.CTkEntry(
-            url_row, placeholder_text="Paste link from YouTube, Instagram, TikTok, Facebook, X, or any site...",
-            height=40, corner_radius=4,
+            url_row, placeholder_text="Paste a link from YouTube, Facebook, Instagram, TikTok, or X...",
+            height=42, corner_radius=12,
             border_width=1, border_color=self.tokens["border"],
             fg_color=self.tokens["surface"], text_color=self.tokens["text_primary"],
-            placeholder_text_color="#52525B", font=ctk.CTkFont(family=FONT_FAMILY, size=12)
+            placeholder_text_color=self.tokens["text_muted"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=11)
         )
-        self.entry_url.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.entry_url.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.entry_url.bind("<Return>", lambda _event: self.trigger_analyze())
 
         btn_paste = ctk.CTkButton(
-            url_row, text="PASTE", width=70, height=40, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border"],
-            text_color=self.tokens["gold_bright"], command=self.paste_from_clipboard
+            url_row, text="Paste", width=70, height=42, corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=11),
+            fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
+            border_width=1, border_color=self.tokens["border"],
+            text_color=self.tokens["text_primary"], command=self.paste_from_clipboard
         )
         btn_paste.pack(side="left", padx=(0, 6))
-        CTkTooltip(btn_paste, "Paste link from clipboard and automatically inspect metadata.")
+        CTkTooltip(btn_paste, "Paste link from clipboard and check it.")
 
         self.btn_analyze = ctk.CTkButton(
-            url_row, text="INSPECT", width=92, height=40, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border_bright"],
-            text_color=self.tokens["gold_bright"], command=self.trigger_analyze
+            url_row, text="Check", width=76, height=42, corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=11),
+            fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
+            border_width=1, border_color=self.tokens["border_strong"],
+            text_color=self.tokens["text_primary"], command=self.trigger_analyze
         )
         self.btn_analyze.pack(side="left", padx=(0, 6))
-        CTkTooltip(self.btn_analyze, "Inspect link metadata, duration, track count, and estimated file size.")
+        CTkTooltip(self.btn_analyze, "Check link details before downloading.")
 
         btn_clear = ctk.CTkButton(
-            url_row, text="CLEAR", width=64, height=40, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border"],
-            text_color=self.tokens["gold_bright"], command=self.clear_url_input
+            url_row, text="Clear", width=62, height=42, corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            fg_color="transparent", hover_color=self.tokens["surface_elevated"],
+            border_width=1, border_color=self.tokens["border"],
+            text_color=self.tokens["text_muted"], command=self.clear_url_input
         )
         btn_clear.pack(side="left")
-        CTkTooltip(btn_clear, "Clear the link input field and reset inspection card.")
+        CTkTooltip(btn_clear, "Clear the link field.")
 
-        # Media Inspection Card (Revealed upon inspection)
-        self.frame_analysis = ctk.CTkFrame(
-            controls_panel, corner_radius=6,
-            fg_color=self.tokens["surface"],
-            border_width=1, border_color=self.tokens["gold_border"]
-        )
-        
-        an_header = ctk.CTkFrame(self.frame_analysis, fg_color="transparent")
-        an_header.pack(fill="x", padx=12, pady=(10, 6))
-
-        self.lbl_an_badge = ctk.CTkLabel(
-            an_header, text="▶ VERIFIED MEDIA",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=9, weight="bold"),
-            text_color=self.tokens["gold"]
-        )
-        self.lbl_an_badge.pack(anchor="w")
+        # Inline inspected preview inside Tile 01 (hidden until a link is checked — zero nested card)
+        self.frame_analysis = ctk.CTkFrame(tile_source, fg_color="transparent")
 
         self.lbl_an_title = ctk.CTkLabel(
-            an_header, text="",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
-            text_color=self.tokens["text_primary"], anchor="w", justify="left", wraplength=780
+            self.frame_analysis, text="",
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=12),
+            text_color=self.tokens["text_primary"], anchor="w", justify="left", wraplength=740
         )
-        self.lbl_an_title.pack(fill="x", pady=(2, 0))
+        self.lbl_an_title.pack(fill="x", padx=18, pady=(0, 6))
 
-        # Scope Selector (Visible when link has both a single video AND a playlist/mix)
         self.scope_row = ctk.CTkFrame(self.frame_analysis, fg_color="transparent")
-        
         self.btn_scope_single = ctk.CTkButton(
-            self.scope_row, text="THIS VIDEO ONLY", width=140, height=28, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            fg_color=self.tokens["gold"], hover_color=self.tokens["gold_hover"],
-            text_color=self.tokens["gold_text_dark"], command=lambda: self.switch_scope("single")
+            self.scope_row, text="This video", width=116, height=28, corner_radius=14,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
+            fg_color=self.tokens["accent"], hover_color=self.tokens["accent_hover"],
+            text_color=self.tokens["accent_text_dark"], command=lambda: self.switch_scope("single")
         )
-        self.btn_scope_single.pack(side="left", padx=(0, 8))
-        CTkTooltip(self.btn_scope_single, "Download only this single video, ignoring playlist or radio mix.")
+        self.btn_scope_single.pack(side="left", padx=(0, 6))
 
         self.btn_scope_playlist = ctk.CTkButton(
-            self.scope_row, text="FULL PLAYLIST", width=140, height=28, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            self.scope_row, text="Full playlist", width=116, height=28, corner_radius=14,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
             border_width=1, border_color=self.tokens["border"],
             text_color=self.tokens["text_secondary"], command=lambda: self.switch_scope("playlist")
         )
         self.btn_scope_playlist.pack(side="left")
-        CTkTooltip(self.btn_scope_playlist, "Download all media tracks in the full playlist or radio mix.")
 
-        # Inspection Metric Chips Container (Gold accented)
         self.chips_row = ctk.CTkFrame(self.frame_analysis, fg_color="transparent")
-        self.chips_row.pack(fill="x", padx=12, pady=(0, 10))
-
+        self.chips_row.pack(fill="x", padx=18, pady=(0, 14))
         self.chip_items = self.create_metric_pill(self.chips_row, "ITEMS", "0")
-        self.chip_duration = self.create_metric_pill(self.chips_row, "DURATION", "0m")
-        self.chip_size = self.create_metric_pill(self.chips_row, "EST. SIZE", "--")
-        self.chip_spec = self.create_metric_pill(self.chips_row, "PROFILE", "1080p MP4")
-
+        self.chip_duration = self.create_metric_pill(self.chips_row, "LENGTH", "--")
+        self.chip_size = self.create_metric_pill(self.chips_row, "SIZE", "--")
+        self.chip_spec = self.create_metric_pill(self.chips_row, "OUTPUT", "MP4")
         self.frame_analysis.pack_forget()
 
-        # 2. Output Specification Block with Gold Segmented Switcher
-        spec_header = ctk.CTkFrame(controls_panel, fg_color="transparent")
-        spec_header.pack(fill="x", pady=(4, 6))
+        # -------- ROW 2: SPLIT 2-COLUMN BENTO (02 FORMAT + 03 TRANSFER) --------
+        mid_grid = ctk.CTkFrame(right_stack, corner_radius=0, fg_color="transparent")
+        mid_grid.grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        mid_grid.grid_columnconfigure(0, weight=6)  # Tile 02: FORMAT & SAVE
+        mid_grid.grid_columnconfigure(1, weight=4)  # Tile 03: TRANSFER DIAL
+
+        # --- BENTO TILE 02: FORMAT & TRANSPORT ---
+        tile_format = ctk.CTkFrame(
+            mid_grid, corner_radius=18,
+            fg_color=self.tokens["tile"],
+            border_width=1, border_color=self.tokens["border"]
+        )
+        tile_format.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
+
+        fmt_hdr = ctk.CTkFrame(tile_format, fg_color="transparent")
+        fmt_hdr.pack(fill="x", padx=18, pady=(14, 10))
 
         ctk.CTkLabel(
-            spec_header, text="02 / OUTPUT SPECIFICATION",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            fmt_hdr, text="02  FORMAT",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             text_color=self.tokens["text_muted"]
         ).pack(side="left")
 
-        # Gold Segmented Switcher ([ 🎬 VIDEO ] / [ ♫ AUDIO ])
         segmented_switcher = ctk.CTkFrame(
-            spec_header, corner_radius=4,
+            fmt_hdr, corner_radius=14,
             fg_color=self.tokens["surface"],
             border_width=1, border_color=self.tokens["border"]
         )
         segmented_switcher.pack(side="right")
 
         self.btn_mode_video = ctk.CTkButton(
-            segmented_switcher, text="VIDEO", width=76, height=26, corner_radius=3,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            fg_color=self.tokens["gold"], hover_color=self.tokens["gold_hover"],
-            text_color=self.tokens["gold_text_dark"], command=lambda: self.switch_mode("video")
+            segmented_switcher, text="Video", width=68, height=26, corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
+            fg_color=self.tokens["accent"], hover_color=self.tokens["accent_hover"],
+            text_color=self.tokens["accent_text_dark"], command=lambda: self.switch_mode("video")
         )
         self.btn_mode_video.pack(side="left", padx=2, pady=2)
-        CTkTooltip(self.btn_mode_video, "Switch output format selector to MP4 video profiles.")
 
         self.btn_mode_audio = ctk.CTkButton(
-            segmented_switcher, text="AUDIO", width=76, height=26, corner_radius=3,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            segmented_switcher, text="Audio", width=68, height=26, corner_radius=12,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             fg_color="transparent", hover_color=self.tokens["surface_hover"],
             text_color=self.tokens["text_secondary"], command=lambda: self.switch_mode("audio")
         )
         self.btn_mode_audio.pack(side="left", padx=2, pady=2)
-        CTkTooltip(self.btn_mode_audio, "Switch output format selector to MP3 and AAC audio profiles.")
 
-        # Format selector dropdown
-        self.combo_format = ctk.CTkComboBox(
-            controls_panel, values=list(self.video_formats.keys()),
-            height=38, corner_radius=4,
-            border_width=1, border_color=self.tokens["border"],
-            fg_color=self.tokens["surface"],
-            button_color=self.tokens["surface_elevated"], button_hover_color=self.tokens["surface_hover"],
-            dropdown_fg_color=self.tokens["surface"], dropdown_hover_color=self.tokens["surface_elevated"],
-            text_color=self.tokens["text_primary"], font=ctk.CTkFont(family=FONT_FAMILY, size=12),
-            dropdown_font=ctk.CTkFont(family=FONT_FAMILY, size=11), command=self.on_format_changed
-        )
-        self.combo_format.pack(fill="x", pady=(0, 4))
-        self.combo_format.set("MP4 Video · Best Available Quality")
+        # Compatibility proxy for combo_format + 1-click tactile quality pills
+        self.combo_format = _FormatProxy("MP4 Video · Best Available Quality")
+        self.combo_format.configure(values=list(self.video_formats.keys()))
+
+        self.quality_grid = ctk.CTkFrame(tile_format, fg_color="transparent")
+        self.quality_grid.pack(fill="x", padx=18, pady=(0, 8))
+        for col in range(4):
+            self.quality_grid.grid_columnconfigure(col, weight=1)
+
+        self.quality_pills = {}
+        self._render_quality_pills("video")
 
         self.lbl_format_hint = ctk.CTkLabel(
-            controls_panel, text="Best Quality MP4 Video · Audio Muxed · Universal Codec Compatibility",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10), text_color=self.tokens["text_muted"], anchor="w"
+            tile_format, text="Plays everywhere · H.264 MP4 ready for After Effects",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_muted"], anchor="w"
         )
-        self.lbl_format_hint.pack(fill="x", pady=(0, 10))
+        self.lbl_format_hint.pack(fill="x", padx=18, pady=(0, 12))
 
-        # 3. Parameters Row: Save Path (dynamic default, persistent, no hardcoded pills)
-        params_header = ctk.CTkFrame(controls_panel, fg_color="transparent")
-        params_header.pack(fill="x", pady=(0, 6))
-
-        ctk.CTkLabel(
-            params_header, text="03 / SAVE LOCATION & LIMITS",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            text_color=self.tokens["text_muted"]
-        ).pack(side="left")
-
-        # Path input and limit row
-        params_row = ctk.CTkFrame(controls_panel, fg_color="transparent")
-        params_row.pack(fill="x", pady=(0, 10))
-        params_row.grid_columnconfigure(0, weight=3)
-        params_row.grid_columnconfigure(1, weight=1)
-
-        dest_inner = ctk.CTkFrame(params_row, fg_color="transparent")
-        dest_inner.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        # Compact Save Location + Limit row
+        save_row = ctk.CTkFrame(tile_format, fg_color="transparent")
+        save_row.pack(fill="x", padx=18, pady=(0, 8))
+        save_row.grid_columnconfigure(0, weight=3)
+        save_row.grid_columnconfigure(1, weight=0)
+        save_row.grid_columnconfigure(2, weight=1)
 
         initial_dest = load_saved_destination()
         self.entry_dest = ctk.CTkEntry(
-            dest_inner, height=36, corner_radius=4,
+            save_row, height=34, corner_radius=10,
             border_width=1, border_color=self.tokens["border"],
-            fg_color=self.tokens["surface"], text_color=self.tokens["text_primary"],
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11)
+            fg_color=self.tokens["surface"], text_color=self.tokens["text_secondary"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10)
         )
-        self.entry_dest.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self.entry_dest.grid(row=0, column=0, sticky="ew", padx=(0, 6))
         self.entry_dest.insert(0, initial_dest)
         self.entry_dest.bind("<FocusOut>", lambda _event: save_destination(self.entry_dest.get().strip()))
 
         btn_browse = ctk.CTkButton(
-            dest_inner, text="BROWSE", width=74, height=36, corner_radius=4,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            save_row, text="Folder", width=66, height=34, corner_radius=10,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
             fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
             border_width=1, border_color=self.tokens["border"],
             text_color=self.tokens["text_primary"], command=self.browse_folder
         )
-        btn_browse.pack(side="left")
-        CTkTooltip(btn_browse, "Browse and choose a custom destination folder on your computer.")
+        btn_browse.grid(row=0, column=1, padx=(0, 6))
+        CTkTooltip(btn_browse, "Pick where files are saved.")
 
         self.entry_limit = ctk.CTkEntry(
-            params_row, placeholder_text="Item limit (optional)", height=36, corner_radius=4,
+            save_row, placeholder_text="Max items", height=34, corner_radius=10,
             border_width=1, border_color=self.tokens["border"],
             fg_color=self.tokens["surface"], text_color=self.tokens["text_primary"],
-            placeholder_text_color="#52525B", font=ctk.CTkFont(family=FONT_FAMILY, size=11)
+            placeholder_text_color=self.tokens["text_muted"],
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10)
         )
-        self.entry_limit.grid(row=0, column=1, sticky="ew")
+        self.entry_limit.grid(row=0, column=2, sticky="ew")
 
-        # Checkbox: Skip duplicates
         self.var_ignore_dups = ctk.BooleanVar(value=True)
         self.chk_dups = ctk.CTkCheckBox(
-            controls_panel, text="Skip files already present in destination folder",
-            variable=self.var_ignore_dups, corner_radius=3,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11), text_color=self.tokens["text_secondary"],
-            fg_color=self.tokens["gold"], hover_color=self.tokens["gold_hover"],
-            checkmark_color=self.tokens["gold_text_dark"], border_color=self.tokens["border_strong"]
+            tile_format, text="Skip files I already have",
+            variable=self.var_ignore_dups, corner_radius=5, checkbox_width=18, checkbox_height=18,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10), text_color=self.tokens["text_secondary"],
+            fg_color=self.tokens["signal"], hover_color=self.tokens["signal_hover"],
+            checkmark_color="#FFFFFF", border_color=self.tokens["border_strong"]
         )
-        self.chk_dups.pack(anchor="w", pady=(0, 14))
-        CTkTooltip(self.chk_dups, "Skip downloading any files that already exist in your destination folder.")
+        self.chk_dups.pack(anchor="w", padx=18, pady=(0, 14))
 
-        # 4. Action Row (Gold CTA & Dedicated Pause / Terminate Action Buttons)
-        action_row = ctk.CTkFrame(controls_panel, fg_color="transparent")
-        action_row.pack(fill="x", pady=(0, 4))
+        # Hardware Transport Control Row (Signal red-orange Download pill + circular Pause / Stop)
+        action_row = ctk.CTkFrame(tile_format, fg_color="transparent")
+        action_row.pack(fill="x", padx=18, pady=(0, 16))
 
         self.btn_download = ctk.CTkButton(
-            action_row, text="START DOWNLOAD", height=44, corner_radius=5,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=12, weight="bold"),
-            fg_color=self.tokens["gold"], hover_color=self.tokens["gold_hover"],
-            text_color=self.tokens["gold_text_dark"], command=self.start_download
+            action_row, text="DOWNLOAD", height=44, corner_radius=22,
+            font=ctk.CTkFont(family=FONT_DOT, size=15, weight="bold"),
+            fg_color=self.tokens["signal"], hover_color=self.tokens["signal_hover"],
+            text_color="#FFFFFF", command=self.start_download
         )
-        self.btn_download.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        CTkTooltip(self.btn_download, "Begin downloading the selected media files.")
+        self.btn_download.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        CTkTooltip(self.btn_download, "Start downloading.")
 
         self.btn_pause = ctk.CTkButton(
-            action_row, text="" if self.icon_pause else "❚❚", image=self.icon_pause, width=46, height=44, corner_radius=5,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border"],
-            text_color=self.tokens["gold_bright"], state="disabled", command=self.toggle_pause
+            action_row, text="" if self.icon_pause else "II", image=self.icon_pause, width=44, height=44, corner_radius=22,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=11),
+            fg_color=self.tokens["surface"], hover_color=self.tokens["surface_hover"],
+            border_width=1, border_color=self.tokens["border_strong"],
+            text_color=self.tokens["text_primary"], state="disabled", command=self.toggle_pause
         )
-        self.btn_pause.pack(side="left", padx=(0, 6))
-        CTkTooltip(self.btn_pause, "Pause or resume the active download.")
+        self.btn_pause.pack(side="left", padx=(0, 8))
+        CTkTooltip(self.btn_pause, "Pause or resume.")
 
         self.btn_terminate = ctk.CTkButton(
-            action_row, text="" if self.icon_terminate else "✕", image=self.icon_terminate, width=46, height=44, corner_radius=5,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=13, weight="bold"),
-            fg_color=self.tokens["gold_subtle"], hover_color=self.tokens["gold_dark"],
-            border_width=1, border_color=self.tokens["gold_border"],
-            text_color=self.tokens["gold_bright"], state="disabled", command=self.terminate_download
+            action_row, text="" if self.icon_terminate else "X", image=self.icon_terminate, width=44, height=44, corner_radius=22,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=11),
+            fg_color=self.tokens["surface"], hover_color=self.tokens["signal_subtle"],
+            border_width=1, border_color=self.tokens["border_strong"],
+            text_color=self.tokens["text_primary"], state="disabled", command=self.terminate_download
         )
         self.btn_terminate.pack(side="left")
-        CTkTooltip(self.btn_terminate, "Cancel and terminate the active download.")
-
-        # Compatibility alias
+        CTkTooltip(self.btn_terminate, "Stop this download.")
         self.btn_stop = self.btn_terminate
 
-        # --- LOWER ACTIVITY & TELEMETRY SECTION ---
-        term_frame = ctk.CTkFrame(
-            main_viewport, corner_radius=6,
-            fg_color=self.tokens["bg"],
+        # --- BENTO TILE 03: LIVE DOT-MATRIX TRANSFER DIAL ---
+        tile_transfer = ctk.CTkFrame(
+            mid_grid, corner_radius=18,
+            fg_color=self.tokens["tile"],
             border_width=1, border_color=self.tokens["border"]
         )
-        term_frame.grid(row=1, column=0, sticky="nsew", padx=24, pady=(0, 16))
-        term_frame.grid_columnconfigure(0, weight=1)
-        term_frame.grid_rowconfigure(2, weight=1)
+        tile_transfer.grid(row=0, column=1, sticky="nsew")
 
-        # 3-Stat Live Telemetry Header (Speed, ETA, Progress in Gold)
-        telemetry_strip = ctk.CTkFrame(term_frame, fg_color=self.tokens["surface"], height=42, corner_radius=0)
-        telemetry_strip.grid(row=0, column=0, sticky="ew")
-        telemetry_strip.grid_columnconfigure(0, weight=2)
-        telemetry_strip.grid_columnconfigure(1, weight=1)
-        telemetry_strip.grid_columnconfigure(2, weight=1)
-        telemetry_strip.grid_columnconfigure(3, weight=1)
+        tr_hdr = ctk.CTkFrame(tile_transfer, fg_color="transparent")
+        tr_hdr.pack(fill="x", padx=18, pady=(14, 4))
 
-        self.lbl_progress_status = ctk.CTkLabel(
-            telemetry_strip, text="Ready to download",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            text_color=self.tokens["text_primary"]
-        )
-        self.lbl_progress_status.grid(row=0, column=0, sticky="w", padx=14, pady=10)
-
-        self.lbl_hud_speed = ctk.CTkLabel(
-            telemetry_strip, text="SPEED: --",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            text_color=self.tokens["gold_bright"]
-        )
-        self.lbl_hud_speed.grid(row=0, column=1, sticky="e", padx=10, pady=10)
-
-        self.lbl_hud_eta = ctk.CTkLabel(
-            telemetry_strip, text="ETA: --",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
-            text_color=self.tokens["gold_bright"]
-        )
-        self.lbl_hud_eta.grid(row=0, column=2, sticky="e", padx=10, pady=10)
+        ctk.CTkLabel(
+            tr_hdr, text="03  TRANSFER",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_muted"]
+        ).pack(side="left")
 
         self.lbl_progress_meta = ctk.CTkLabel(
-            telemetry_strip, text="0%",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=11, weight="bold"),
-            text_color=self.tokens["gold"]
+            tr_hdr, text="0%",
+            font=ctk.CTkFont(family=FONT_DOT, size=13, weight="bold"),
+            text_color=self.tokens["signal"]
         )
-        self.lbl_progress_meta.grid(row=0, column=3, sticky="e", padx=14, pady=10)
+        self.lbl_progress_meta.pack(side="right")
 
-        # Gold Progress Bar
-        self.progress_bar = ctk.CTkProgressBar(
-            term_frame, height=4, corner_radius=0,
-            progress_color=self.tokens["gold"], fg_color=self.tokens["border"]
+        # Centered Dot-Matrix Radial Progress Dial
+        dial_wrap = ctk.CTkFrame(tile_transfer, fg_color="transparent")
+        dial_wrap.pack(pady=(2, 2))
+        self.dot_dial = DotMatrixDial(dial_wrap, size=136, bg=self.tokens["tile"])
+        self.dot_dial.pack()
+
+        # Dot-Matrix Signal Equalizer Strip (generous 18px side margins)
+        bars_wrap = ctk.CTkFrame(tile_transfer, fg_color="transparent")
+        bars_wrap.pack(pady=(2, 8), padx=18)
+        self.dot_bars = DotMatrixBars(bars_wrap, width=168, height=34, bg=self.tokens["tile"])
+        self.dot_bars.pack()
+
+        self.progress_bar = _ProgressProxy(self.dot_dial, self.dot_bars)
+
+        # Bottom Hardware Telemetry Strip (Status, Speed, ETA)
+        self.lbl_progress_status = ctk.CTkLabel(
+            tile_transfer, text="Ready",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
+            text_color=self.tokens["text_secondary"]
         )
-        self.progress_bar.grid(row=1, column=0, sticky="ew")
-        self.progress_bar.set(0)
+        self.lbl_progress_status.pack(fill="x", padx=18, pady=(0, 4))
 
-        # Monospace Telemetry Screen
-        term_body = ctk.CTkFrame(term_frame, fg_color=self.tokens["bg"], corner_radius=0)
-        term_body.grid(row=2, column=0, sticky="nsew")
-        term_body.grid_columnconfigure(0, weight=1)
-        term_body.grid_rowconfigure(1, weight=1)
+        hud_row = ctk.CTkFrame(tile_transfer, fg_color="transparent")
+        hud_row.pack(fill="x", padx=18, pady=(0, 14))
+        hud_row.grid_columnconfigure(0, weight=1)
+        hud_row.grid_columnconfigure(1, weight=1)
 
-        console_toolbar = ctk.CTkFrame(term_body, fg_color="transparent", height=24)
-        console_toolbar.grid(row=0, column=0, sticky="ew", padx=12, pady=(6, 2))
+        self.lbl_hud_speed = ctk.CTkLabel(
+            hud_row, text="SPEED: --",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+            text_color=self.tokens["text_muted"], anchor="w"
+        )
+        self.lbl_hud_speed.grid(row=0, column=0, sticky="w")
+
+        self.lbl_hud_eta = ctk.CTkLabel(
+            hud_row, text="ETA: --",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+            text_color=self.tokens["text_muted"], anchor="e"
+        )
+        self.lbl_hud_eta.grid(row=0, column=1, sticky="e")
+
+        # -------- BENTO TILE 05: COMPACT ACTIVITY LOG --------
+        tile_log = ctk.CTkFrame(
+            right_stack, corner_radius=18,
+            fg_color=self.tokens["tile"],
+            border_width=1, border_color=self.tokens["border"]
+        )
+        tile_log.grid(row=2, column=0, sticky="nsew")
+        tile_log.grid_columnconfigure(0, weight=1)
+        tile_log.grid_rowconfigure(1, weight=1)
+
+        console_toolbar = ctk.CTkFrame(tile_log, fg_color="transparent", height=28)
+        console_toolbar.grid(row=0, column=0, sticky="ew", padx=18, pady=(10, 4))
         console_toolbar.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
-            console_toolbar, text="ACTIVITY LOG",
-            font=ctk.CTkFont(family=FONT_FAMILY, size=9, weight="bold"),
+            console_toolbar, text="05  LOG",
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             text_color=self.tokens["text_muted"]
         ).grid(row=0, column=0, sticky="w")
 
         btn_clear_logs = ctk.CTkButton(
-            console_toolbar, text="[CLEAR]", width=48, height=20, corner_radius=2,
+            console_toolbar, text="Clear", width=48, height=22, corner_radius=11,
             font=ctk.CTkFont(family=FONT_FAMILY, size=9),
             fg_color="transparent", hover_color=self.tokens["surface_elevated"],
             text_color=self.tokens["text_muted"], command=self.clear_logs
         )
         btn_clear_logs.grid(row=0, column=1, sticky="e")
-        CTkTooltip(btn_clear_logs, "Clear the activity terminal log.")
 
         self.txt_terminal = ctk.CTkTextbox(
-            term_body, corner_radius=0, fg_color="#060608", text_color="#D4D4D8",
+            tile_log, corner_radius=12, fg_color=self.tokens["surface"], text_color="#C8C8CE",
             border_width=1, border_color=self.tokens["border"],
-            font=ctk.CTkFont(family="Consolas", size=10),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=10),
             activate_scrollbars=True
         )
-        self.txt_terminal.grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 10))
+        self.txt_terminal.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 14))
 
-        self.append_log("[SYS] Universal Media Downloader initialized.")
-        self.append_log("[SYS] Native support: YouTube, Facebook, Instagram, TikTok, X (Twitter), Reddit & 1000+ sites.")
+        self.append_log("Ready. Paste any link to start.")
+
+    def _render_quality_pills(self, mode):
+        """Render tactile 1-click quality pills for the active Video or Audio mode."""
+        for w in self.quality_grid.winfo_children():
+            w.destroy()
+        self.quality_pills = {}
+
+        if mode == "video":
+            items = [
+                ("Best", "MP4 Video · Best Available Quality"),
+                ("1080p", "MP4 Video · 1080p Full HD"),
+                ("720p", "MP4 Video · 720p HD"),
+                ("480p", "MP4 Video · 480p"),
+            ]
+        else:
+            items = [
+                ("320k", "MP3 · Maximum Quality (320 kbps)"),
+                ("192k", "MP3 · High Quality (192 kbps)"),
+                ("128k", "MP3 · Standard / USB (128 kbps CBR, 44.1kHz, ID3v2.3)"),
+                ("M4A", "M4A · Original Audio Stream"),
+            ]
+
+        active_label = self.combo_format.get()
+        if active_label not in [lbl for _, lbl in items]:
+            active_label = items[0][1]
+            self.combo_format.set(active_label)
+
+        for idx, (short_txt, full_label) in enumerate(items):
+            is_sel = (full_label == active_label)
+            btn = ctk.CTkButton(
+                self.quality_grid,
+                text=short_txt,
+                height=34,
+                corner_radius=10,
+                font=ctk.CTkFont(family=FONT_FAMILY_BOLD if is_sel else FONT_FAMILY, size=10),
+                fg_color=self.tokens["accent"] if is_sel else self.tokens["surface"],
+                hover_color=self.tokens["accent_hover"] if is_sel else self.tokens["surface_hover"],
+                border_width=0 if is_sel else 1,
+                border_color=self.tokens["border"],
+                text_color=self.tokens["accent_text_dark"] if is_sel else self.tokens["text_secondary"],
+                command=lambda lbl=full_label: self._select_quality_pill(lbl),
+            )
+            btn.grid(row=0, column=idx, sticky="ew", padx=(0 if idx == 0 else 6, 0))
+            self.quality_pills[full_label] = btn
+
+    def _select_quality_pill(self, full_label):
+        self.combo_format.set(full_label)
+        for lbl, btn in self.quality_pills.items():
+            is_sel = (lbl == full_label)
+            btn.configure(
+                font=ctk.CTkFont(family=FONT_FAMILY_BOLD if is_sel else FONT_FAMILY, size=10),
+                fg_color=self.tokens["accent"] if is_sel else self.tokens["surface"],
+                hover_color=self.tokens["accent_hover"] if is_sel else self.tokens["surface_hover"],
+                border_width=0 if is_sel else 1,
+                text_color=self.tokens["accent_text_dark"] if is_sel else self.tokens["text_secondary"],
+            )
+        self.on_format_changed(full_label)
 
     def create_metric_pill(self, parent, label, initial_val):
-        """Helper to create a Gold-accented metric badge pill."""
-        pill = ctk.CTkFrame(
-            parent, corner_radius=4,
-            fg_color=self.tokens["pill_bg"],
-            border_width=1, border_color=self.tokens["border"]
-        )
-        pill.pack(side="left", padx=(0, 6), pady=4)
+        """Minimalist inline hardware telemetry readout (label + crisp Doto/mono value)."""
+        item = ctk.CTkFrame(parent, fg_color="transparent")
+        item.pack(side="left", padx=(0, 18), pady=1)
 
         ctk.CTkLabel(
-            pill, text=label,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=8, weight="bold"),
-            text_color=self.tokens["gold"]
-        ).pack(side="left", padx=(8, 4), pady=3)
+            item, text=label,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+            text_color=self.tokens["text_muted"]
+        ).pack(side="left", padx=(0, 6))
 
         val_lbl = ctk.CTkLabel(
-            pill, text=initial_val,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            item, text=initial_val,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
             text_color=self.tokens["text_primary"]
         )
-        val_lbl.pack(side="left", padx=(0, 8), pady=3)
+        val_lbl.pack(side="left")
         return val_lbl
 
     # ---------------- Download Manager Methods ----------------
 
     def add_manager_item(self, item_id, title, status_text, format_label="", filepath=None):
-        """Add or update an item in the sidebar Download Manager list."""
+        """Add or update an item in the 04 LIBRARY bento tile."""
         if hasattr(self, 'lbl_dm_empty') and self.lbl_dm_empty.winfo_exists():
             self.lbl_dm_empty.pack_forget()
 
@@ -1081,82 +1321,75 @@ class UniversalDownloaderApp(ctk.CTk):
             data = self.manager_items[item_id]
             data["status_lbl"].configure(text=status_text)
             if "Saved" in status_text or "Done" in status_text:
-                data["status_lbl"].configure(text_color=self.tokens["gold_bright"])
+                data["status_lbl"].configure(text_color=self.tokens["emerald"])
             elif "Downloading" in status_text:
-                data["status_lbl"].configure(text_color=self.tokens["gold"])
+                data["status_lbl"].configure(text_color=self.tokens["signal"])
             elif "Terminated" in status_text or "Stopped" in status_text:
-                data["status_lbl"].configure(text_color=self.tokens["gold_subtle"])
+                data["status_lbl"].configure(text_color=self.tokens["amber"])
             elif "Failed" in status_text:
-                data["status_lbl"].configure(text_color="#F87171")
+                data["status_lbl"].configure(text_color=self.tokens["danger"])
             else:
-                data["status_lbl"].configure(text=self.tokens["text_muted"])
+                data["status_lbl"].configure(text_color=self.tokens["text_muted"])
             if filepath:
                 data["path"] = filepath
             return
 
-        # Create card widget
         card = ctk.CTkFrame(
-            self.scroll_manager, corner_radius=4,
+            self.scroll_manager, corner_radius=12,
             fg_color=self.tokens["surface"],
             border_width=1, border_color=self.tokens["border"]
         )
-        card.pack(fill="x", padx=4, pady=3)
+        card.pack(fill="x", padx=4, pady=4)
 
-        # Title
-        t_short = title if len(title) <= 32 else title[:30] + "..."
+        t_short = title if len(title) <= 28 else title[:26] + "..."
         lbl_t = ctk.CTkLabel(
             card, text=t_short,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=10, weight="bold"),
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10),
             text_color=self.tokens["text_primary"], anchor="w"
         )
-        lbl_t.pack(fill="x", padx=8, pady=(6, 2))
+        lbl_t.pack(fill="x", padx=10, pady=(8, 2))
 
-        # Format + Status row
         row = ctk.CTkFrame(card, fg_color="transparent")
-        row.pack(fill="x", padx=8, pady=(0, 4))
+        row.pack(fill="x", padx=10, pady=(0, 6))
 
-        fmt_short = format_label.split("·")[0].strip() if "·" in format_label else (format_label[:14] if format_label else "Media")
+        fmt_short = format_label.split("·")[0].strip() if "·" in format_label else (format_label[:12] if format_label else "Media")
         ctk.CTkLabel(
             row, text=fmt_short,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=8),
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
             text_color=self.tokens["text_muted"], anchor="w"
         ).pack(side="left")
 
-        status_color = self.tokens["gold_bright"] if "Saved" in status_text else self.tokens["gold"]
+        status_color = self.tokens["emerald"] if "Saved" in status_text else self.tokens["signal"]
         lbl_status = ctk.CTkLabel(
             row, text=status_text,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=8, weight="bold"),
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=9),
             text_color=status_color, anchor="e"
         )
         lbl_status.pack(side="right")
 
-        # Action row: Dedicated OPEN FILE and FOLDER buttons
         act_row = ctk.CTkFrame(card, fg_color="transparent")
-        act_row.pack(fill="x", padx=8, pady=(0, 6))
+        act_row.pack(fill="x", padx=10, pady=(0, 8))
 
         btn_open_file = ctk.CTkButton(
-            act_row, text="OPEN FILE", height=22, corner_radius=3,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=9, weight="bold"),
+            act_row, text="Open", height=26, corner_radius=13,
+            font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=9),
             fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
             border_width=1, border_color=self.tokens["border"],
-            text_color=self.tokens["gold"],
+            text_color=self.tokens["text_primary"],
             command=lambda i=item_id: self.open_manager_file(i)
         )
-        btn_open_file.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        CTkTooltip(btn_open_file, "Play or open this media file with your default player.")
+        btn_open_file.pack(side="left", fill="x", expand=True, padx=(0, 5))
 
         btn_open_folder = ctk.CTkButton(
-            act_row, text="FOLDER", height=22, corner_radius=3,
-            font=ctk.CTkFont(family=FONT_FAMILY, size=9, weight="bold"),
-            fg_color=self.tokens["surface_elevated"], hover_color=self.tokens["surface_hover"],
+            act_row, text="Folder", height=26, corner_radius=13,
+            font=ctk.CTkFont(family=FONT_FAMILY, size=9),
+            fg_color="transparent", hover_color=self.tokens["surface_hover"],
             border_width=1, border_color=self.tokens["border"],
             text_color=self.tokens["text_secondary"],
             command=lambda i=item_id: self.open_manager_folder(i)
         )
         btn_open_folder.pack(side="left", fill="x", expand=True)
-        CTkTooltip(btn_open_folder, "Open and highlight this file in Windows File Explorer.")
 
-        # Double click fallback
         card.bind("<Double-Button-1>", lambda _e, i=item_id: self.open_manager_folder(i))
         lbl_t.bind("<Double-Button-1>", lambda _e, i=item_id: self.open_manager_file(i))
 
@@ -1172,14 +1405,14 @@ class UniversalDownloaderApp(ctk.CTk):
 
     def update_manager_count(self):
         count = len(self.manager_items)
-        self.lbl_dm_count.configure(text=f"{count} items")
+        self.lbl_dm_count.configure(text=f"{count:02d}")
 
     def clear_manager_list(self):
         for data in self.manager_items.values():
             data["card"].destroy()
         self.manager_items.clear()
-        self.lbl_dm_count.configure(text="0 items")
-        self.lbl_dm_empty.pack(pady=40)
+        self.lbl_dm_count.configure(text="00")
+        self.lbl_dm_empty.pack(pady=56)
 
     def open_current_destination(self):
         p = self.entry_dest.get().strip() or get_default_download_dir()
@@ -1278,42 +1511,48 @@ class UniversalDownloaderApp(ctk.CTk):
                         elif '[128k]' in f_lower: fmt_tag = "MP3 · 128k"
                         elif f_lower.endswith('.m4a'): fmt_tag = "AAC M4A"
                         else: fmt_tag = "MP3 Audio"
-                    self.add_manager_item(f, f, "✓ Saved", fmt_tag, full_p)
+                    self.add_manager_item(f, f, "Saved", fmt_tag, full_p)
         except Exception:
             pass
 
     # ---------------- UI Event Handlers ----------------
 
     def switch_mode(self, mode):
-        """Toggle between Video and Audio mode via Gold segmented pills."""
+        """Toggle between Video and Audio mode."""
         self.current_mode = mode
         if mode == "video":
             self.btn_mode_video.configure(
-                fg_color=self.tokens["gold"],
-                hover_color=self.tokens["gold_hover"],
-                text_color=self.tokens["gold_text_dark"]
+                fg_color=self.tokens["accent"],
+                hover_color=self.tokens["accent_hover"],
+                text_color=self.tokens["accent_text_dark"],
+                font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10)
             )
             self.btn_mode_audio.configure(
                 fg_color="transparent",
                 hover_color=self.tokens["surface_hover"],
-                text_color=self.tokens["text_secondary"]
+                text_color=self.tokens["text_secondary"],
+                font=ctk.CTkFont(family=FONT_FAMILY, size=10)
             )
             self.combo_format.configure(values=list(self.video_formats.keys()))
             self.combo_format.set("MP4 Video · Best Available Quality")
+            self._render_quality_pills("video")
             self.on_format_changed("MP4 Video · Best Available Quality")
         else:
             self.btn_mode_audio.configure(
-                fg_color=self.tokens["gold"],
-                hover_color=self.tokens["gold_hover"],
-                text_color=self.tokens["gold_text_dark"]
+                fg_color=self.tokens["accent"],
+                hover_color=self.tokens["accent_hover"],
+                text_color=self.tokens["accent_text_dark"],
+                font=ctk.CTkFont(family=FONT_FAMILY_BOLD, size=10)
             )
             self.btn_mode_video.configure(
                 fg_color="transparent",
                 hover_color=self.tokens["surface_hover"],
-                text_color=self.tokens["text_secondary"]
+                text_color=self.tokens["text_secondary"],
+                font=ctk.CTkFont(family=FONT_FAMILY, size=10)
             )
             self.combo_format.configure(values=list(self.audio_formats.keys()))
             self.combo_format.set("MP3 · Maximum Quality (320 kbps)")
+            self._render_quality_pills("audio")
             self.on_format_changed("MP3 · Maximum Quality (320 kbps)")
 
     def paste_from_clipboard(self):
@@ -1342,7 +1581,9 @@ class UniversalDownloaderApp(ctk.CTk):
         self.single_cache = None
         self.playlist_cache = None
         self.frame_analysis.pack_forget()
-        self.append_log("[SYS] URL input and inspection card cleared.")
+        if hasattr(self, "lbl_an_badge"):
+            self.lbl_an_badge.configure(text="Waiting for a link", text_color=self.tokens["text_muted"])
+        self.append_log("Cleared link.")
 
     def switch_scope(self, scope):
         if not self.current_analysis or not self.current_analysis.get("has_both"):
@@ -1399,18 +1640,19 @@ class UniversalDownloaderApp(ctk.CTk):
         selected_code = self.all_formats.get(choice, "video_best")
 
         if selected_code.startswith("video_"):
+            q_txt = selected_code.replace("video_", "").upper()
             self.lbl_format_hint.configure(
-                text=f"{selected_code.replace('video_', '').upper()} MP4 Video · Audio Muxed · Universal Codec Compatibility"
+                text=f"{q_txt} MP4 · H.264 + AAC-LC · works in After Effects and all players"
             )
         else:
             if selected_code == "mp3_speaker":
                 self.lbl_format_hint.configure(
-                    text="128k Constant Bitrate · 44.1kHz Stereo · Stripped Artwork · FAT32 Clean Filenames"
+                    text="128k MP3 · plain filenames for car stereos and USB players"
                 )
             elif selected_code == "m4a":
-                self.lbl_format_hint.configure(text="Original AAC Audio Stream · Direct Demux without Re-encoding")
+                self.lbl_format_hint.configure(text="Original M4A audio without re-encoding")
             else:
-                self.lbl_format_hint.configure(text=f"MP3 High Fidelity · {selected_code.replace('mp3_', '')} kbps CBR · 44.1kHz Stereo")
+                self.lbl_format_hint.configure(text=f"{selected_code.replace('mp3_', '')}k MP3 · 44.1 kHz stereo")
 
         if self.current_analysis:
             self.update_analysis_meta(self.current_analysis)
@@ -1452,8 +1694,9 @@ class UniversalDownloaderApp(ctk.CTk):
             return
 
         platform_name = detect_platform(url)
-        self.btn_analyze.configure(state="disabled", text="CHECKING")
-        self.append_log(f"[GET] Inspecting {platform_name} link: {url}")
+        self.btn_analyze.configure(state="disabled", text="Checking")
+        self.lbl_an_badge.configure(text=f"Checking {platform_name}...", text_color=self.tokens["signal"])
+        self.append_log(f"Checking {platform_name} link...")
 
         def worker():
             try:
@@ -1554,15 +1797,14 @@ class UniversalDownloaderApp(ctk.CTk):
     def on_analysis_success(self, res):
         self.current_analysis = res
         self.single_cache = res
-        self.btn_analyze.configure(state="normal", text="INSPECT")
-        self.frame_analysis.pack(fill="x", pady=(0, 10))
+        self.btn_analyze.configure(state="normal", text="Check")
+        self.frame_analysis.pack(fill="x", after=self.url_row)
 
-        # Setup Scope Buttons
         if res.get("has_both"):
-            self.scope_row.pack(fill="x", padx=12, pady=(0, 8))
+            self.scope_row.pack(fill="x", padx=18, pady=(0, 8))
             self.btn_scope_single.configure(
-                fg_color=self.tokens["gold"],
-                text_color=self.tokens["gold_text_dark"]
+                fg_color=self.tokens["accent"],
+                text_color=self.tokens["accent_text_dark"]
             )
             self.btn_scope_playlist.configure(
                 fg_color=self.tokens["surface_elevated"],
@@ -1572,8 +1814,7 @@ class UniversalDownloaderApp(ctk.CTk):
             self.scope_row.pack_forget()
 
         self.update_analysis_meta(res)
-        tag_extra = " (YouTube Mix Auto-Protected: Single Video)" if res.get("is_mix") else ""
-        self.append_log(f"[OK] {res['platform']} link verified{tag_extra}: '{res['title']}' ({res['track_count']} item(s), {res['duration_str']})")
+        self.append_log(f"Found {res['platform']} media: {res['title']} ({res['duration_str']})")
 
     def update_analysis_meta(self, res):
         chosen_format = self.all_formats.get(self.combo_format.get(), "video_best")
@@ -1604,16 +1845,17 @@ class UniversalDownloaderApp(ctk.CTk):
             est_str = f"{mb/1024:.2f} GB" if mb >= 1024 else f"{mb:.1f} MB"
             profile_str = "128k CBR MP3"
 
-        self.lbl_an_badge.configure(text=f"▶ VERIFIED {platform.upper()}")
+        self.lbl_an_badge.configure(text=f"{platform} · Ready", text_color=self.tokens["emerald"])
         self.lbl_an_title.configure(text=res['title'])
-        self.chip_items.configure(text=f"{res['track_count']} item(s)")
+        self.chip_items.configure(text=f"{res['track_count']}")
         self.chip_duration.configure(text=res['duration_str'])
         self.chip_size.configure(text=est_str)
         self.chip_spec.configure(text=profile_str)
 
     def on_analysis_error(self, err):
-        self.btn_analyze.configure(state="normal", text="INSPECT")
-        self.append_log(f"[ERR] Inspection failed: {err}")
+        self.btn_analyze.configure(state="normal", text="Check")
+        self.lbl_an_badge.configure(text="Could not read link", text_color=self.tokens["danger"])
+        self.append_log(f"Could not read link: {err}")
 
     # ---------------- Universal Download Engine ----------------
 
@@ -1866,7 +2108,8 @@ class UniversalDownloaderApp(ctk.CTk):
                     # If this existing file didn't have a tag in its name, probe it on-demand
                     if rec['tag'] is None and is_video and os.path.exists(rec['filepath']):
                         try:
-                            probe_res = subprocess.run([FFMPEG_EXE, '-i', rec['filepath']], capture_output=True, text=True, timeout=1)
+                            run_kw = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW") else {}
+                            probe_res = subprocess.run([FFMPEG_EXE, '-i', rec['filepath']], capture_output=True, text=True, timeout=1, **run_kw)
                             m_res = re.search(r'(\d{3,4})x(\d{3,4})', probe_res.stderr)
                             if m_res:
                                 w_val, h_val = int(m_res.group(1)), int(m_res.group(2))
@@ -1990,7 +2233,7 @@ class UniversalDownloaderApp(ctk.CTk):
             full_target_path = os.path.join(dest_dir, f"{filename_base}.{ext_target}")
 
             # Register in Download Manager
-            self.after(0, lambda name=filename_base, fmt=format_label: self.add_manager_item(name, name, "⏳ Downloading...", fmt))
+            self.after(0, lambda name=filename_base, fmt=format_label: self.add_manager_item(name, name, "Downloading", fmt))
 
             self.after(0, lambda n=current_idx, t=total_queue, name=item['title']: self.lbl_progress_status.configure(
                 text=f"[{n}/{t}] Processing: {name[:55]}"
@@ -1998,20 +2241,14 @@ class UniversalDownloaderApp(ctk.CTk):
             self.append_log(f"[GET] [{current_idx}/{total_queue}] {item['title']}")
 
             if is_video:
-                if video_quality == 'best':
-                    fmt_str = 'bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[ext=mp4]/best'
-                elif video_quality == '720':
-                    fmt_str = 'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=720]+bestaudio/best[height<=720]/best'
-                elif video_quality == '480':
-                    fmt_str = 'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=480]+bestaudio/best[height<=480]/best'
-                else:
-                    fmt_str = 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best'
+                fmt_opts = build_video_format_options(video_quality, has_ffmpeg=bool(FFMPEG_EXE))
 
                 opts = {
                     'quiet': True,
                     'no_warnings': True,
                     'ffmpeg_location': FFMPEG_EXE,
-                    'format': fmt_str,
+                    'format': fmt_opts['format'],
+                    'format_sort': fmt_opts['format_sort'],
                     'merge_output_format': 'mp4',
                     'outtmpl': os.path.join(dest_dir, f"{filename_base}.%(ext)s"),
                     'overwrites': True,
@@ -2053,13 +2290,25 @@ class UniversalDownloaderApp(ctk.CTk):
                 target_download_url = item.get('url') or url
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     ydl.download([target_download_url])
+
+                actual_saved_path = full_target_path
+                if is_video:
+                    if not os.path.exists(actual_saved_path):
+                        for cand in os.listdir(dest_dir):
+                            if cand.startswith(filename_base) and not cand.endswith(('.part', '.ytdl')):
+                                actual_saved_path = os.path.join(dest_dir, cand)
+                                break
+                    if FFMPEG_EXE and os.path.exists(actual_saved_path):
+                        self.after(0, lambda n=current_idx, t=total_queue: self.lbl_progress_status.configure(
+                            text=f"[{n}/{t}] Converting to H.264 MP4..."
+                        ))
+                        ensure_compatible_mp4(actual_saved_path, FFMPEG_EXE, log_cb=self.append_log)
+
                 downloaded_count += 1
-                self.append_log(f"[OK] Saved: {filename_base}")
-                # Mark Done in Download Manager
-                self.after(0, lambda name=filename_base, p=full_target_path: self.add_manager_item(name, name, "✓ Saved", format_label, p))
+                self.append_log(f"Saved: {filename_base}")
+                self.after(0, lambda name=filename_base, p=actual_saved_path: self.add_manager_item(name, name, "Saved", format_label, p))
             except Exception as e:
                 if self.stop_event.is_set():
-                    # Clean up partial download files
                     try:
                         for f in os.listdir(dest_dir):
                             if f.startswith(filename_base) and (f.endswith('.part') or f.endswith('.ytdl')):
@@ -2069,13 +2318,13 @@ class UniversalDownloaderApp(ctk.CTk):
                                     pass
                     except Exception:
                         pass
-                    self.after(0, lambda name=filename_base: self.add_manager_item(name, name, "✕ Terminated", format_label))
-                    self.append_log(f"[STOP] Download terminated for: {item['title']}")
+                    self.after(0, lambda name=filename_base: self.add_manager_item(name, name, "Stopped", format_label))
+                    self.append_log(f"Stopped: {item['title']}")
                     break
-                self.append_log(f"[ERR] Download error ({item['title']}): {e}")
-                self.after(0, lambda name=filename_base: self.add_manager_item(name, name, "✕ Failed", format_label))
+                self.append_log(f"Failed ({item['title']}): {e}")
+                self.after(0, lambda name=filename_base: self.add_manager_item(name, name, "Failed", format_label))
 
-        self.append_log(f"[DONE] Completed. Downloaded {downloaded_count} item(s).")
+        self.append_log(f"Done. Saved {downloaded_count} item(s).")
         self.after(0, self.finish_download)
 
     def update_progress_ui(self, pct, speed, eta):
@@ -2098,12 +2347,14 @@ class UniversalDownloaderApp(ctk.CTk):
         if self.icon_pause:
             self.btn_pause.configure(state="disabled", image=self.icon_pause, text="")
         else:
-            self.btn_pause.configure(state="disabled", text="❚❚")
+            self.btn_pause.configure(state="disabled", text="II")
         self.btn_terminate.configure(state="disabled")
         if self.stop_event.is_set():
-            self.lbl_progress_status.configure(text="Download terminated")
+            self.lbl_progress_status.configure(text="Stopped")
+            if hasattr(self, "dot_dial"):
+                self.dot_dial.set_progress(0, state_text="STOPPED", active=False, paused=False)
         else:
-            self.lbl_progress_status.configure(text="Ready to download")
+            self.lbl_progress_status.configure(text="Done")
             self.progress_bar.set(1.0)
             self.lbl_progress_meta.configure(text="100%")
         self.lbl_hud_speed.configure(text="SPEED: --")

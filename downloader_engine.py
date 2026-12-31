@@ -5,6 +5,7 @@ import json
 import time
 import shutil
 import logging
+import subprocess
 import threading
 import unicodedata
 import urllib.parse
@@ -983,3 +984,202 @@ def inspect_url(url, scope=None):
             "size_estimate": size_est,
             "items": valid
         }
+
+
+# ===========================================================================
+# Universal Video Compatibility (H.264 + AAC-LC + faststart)
+# Ensures downloads play in every media player and import cleanly into
+# Adobe After Effects, Premiere Pro, and DaVinci Resolve (no AV1/VP9/HE-AAC).
+# ===========================================================================
+
+def build_video_format_options(quality="best", has_ffmpeg=True):
+    """
+    Build yt-dlp 'format' and 'format_sort' options that:
+      - Correctly support portrait/vertical videos (e.g. 1080x1920 Reels/Shorts/TikTok)
+        via yt-dlp's resolution sort ('res:<cap>', which evaluates min(width, height)).
+      - Prefer native H.264 (avc1) + AAC (mp4a) over AV1/VP9/HEVC to maximize playback
+        and Adobe After Effects / Premiere Pro compatibility.
+      - On Android (has_ffmpeg=False), strictly prefer single-file progressive MP4
+        streams containing both H.264 video and audio (including Facebook's 'hd'/'sd').
+    """
+    q = str(quality or "best").lower().replace("video_", "").replace("p", "").strip()
+    cap = int(q) if q.isdigit() else None
+
+    if has_ffmpeg:
+        fmt_str = "bestvideo+bestaudio/best[ext=mp4]/best"
+        if cap:
+            fmt_sort = [f"res:{cap}", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+        else:
+            fmt_sort = ["res", "vcodec:h264", "acodec:aac", "ext:mp4:m4a"]
+    else:
+        # Android / no-FFmpeg: must pick a pre-muxed single stream with audio and H.264 when available
+        fmt_str = (
+            "best[ext=mp4][vcodec^=avc1][acodec!=none]/"
+            "best[ext=mp4][acodec!=none][vcodec!=none]/"
+            "best[ext=mp4]/best"
+        )
+        if cap:
+            fmt_sort = ["vcodec:h264", "acodec:aac", "ext:mp4:m4a", f"res:{cap}"]
+        else:
+            fmt_sort = ["vcodec:h264", "acodec:aac", "ext:mp4:m4a", "res"]
+
+    return {
+        "format": fmt_str,
+        "format_sort": fmt_sort,
+    }
+
+
+def _subprocess_kwargs():
+    """Hide console window on Windows when invoking FFmpeg from GUI apps."""
+    kwargs = {}
+    if sys.platform == "win32" and hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return kwargs
+
+
+def probe_media_streams(filepath, ffmpeg_exe):
+    """
+    Probe a downloaded media file with FFmpeg and return stream codec metadata:
+    dict(vcodec, pix_fmt, acodec, acodec_profile).
+    """
+    result = {"vcodec": None, "pix_fmt": None, "acodec": None, "acodec_profile": ""}
+    if not filepath or not os.path.exists(filepath) or not ffmpeg_exe:
+        return result
+
+    try:
+        proc = subprocess.run(
+            [ffmpeg_exe, "-hide_banner", "-i", filepath],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            **_subprocess_kwargs(),
+        )
+        for line in proc.stderr.splitlines():
+            if "Video:" in line and not result["vcodec"]:
+                m_v = re.search(r"Video:\s*([a-zA-Z0-9_]+)", line)
+                if m_v:
+                    result["vcodec"] = m_v.group(1).lower()
+                # Check standard 8-bit 4:2:0 pixel format (not 10-bit yuv420p10le)
+                if re.search(r"\byuv420p(?:\(|,|\s|$)", line):
+                    result["pix_fmt"] = "yuv420p"
+                elif re.search(r"\byuvj420p(?:\(|,|\s|$)", line):
+                    result["pix_fmt"] = "yuvj420p"
+                else:
+                    m_p = re.search(r"\b(yuv[a-z0-9]+|gbrp[a-z0-9]*|rgb[a-z0-9]*)\b", line)
+                    if m_p:
+                        result["pix_fmt"] = m_p.group(1).lower()
+            elif "Audio:" in line and not result["acodec"]:
+                m_a = re.search(r"Audio:\s*([a-zA-Z0-9_]+)(?:\s*\(([^)]+)\))?", line)
+                if m_a:
+                    result["acodec"] = m_a.group(1).lower()
+                    result["acodec_profile"] = (m_a.group(2) or "").lower()
+    except Exception as e:
+        logger.warning(f"probe_media_streams failed for {filepath}: {e}")
+    return result
+
+
+def ensure_compatible_mp4(filepath, ffmpeg_exe, log_cb=None, force_faststart=True):
+    """
+    Ensure an MP4 file is universally playable and cleanly importable in
+    Adobe After Effects, Premiere Pro, Windows Media Player, and mobile players:
+      - Video: H.264 (avc1, High@L4.1, 8-bit yuv420p, even dimensions).
+        Stream-copied if already H.264 yuv420p; transcoded via libx264 only when
+        source uses incompatible codecs (AV1/av01, VP9, HEVC/H.265, 10-bit, etc.).
+      - Audio: Standard AAC-LC (mp4a-40-2, 48 kHz, stereo, 192 kbps).
+        Stream-copied if already AAC-LC; transcoded when HE-AAC/SBR, Opus, Vorbis, etc.
+      - Container: -movflags +faststart (moov atom at beginning of file).
+    Returns True if file is ready (converted or already compliant), False on error.
+    """
+    if not filepath or not os.path.exists(filepath) or not ffmpeg_exe:
+        return False
+
+    info = probe_media_streams(filepath, ffmpeg_exe)
+    vcodec = info["vcodec"]
+    pix_fmt = info["pix_fmt"]
+    acodec = info["acodec"]
+    acodec_profile = info["acodec_profile"]
+
+    if not vcodec:
+        return True  # Not a video file or unable to probe
+
+    needs_video = (vcodec != "h264") or (pix_fmt not in ("yuv420p", "yuvj420p"))
+    needs_audio = (acodec is not None) and (
+        acodec != "aac"
+        or "he-aac" in acodec_profile
+        or "sbr" in acodec_profile
+        or "ps" == acodec_profile.strip()
+    )
+
+    if not needs_video and not needs_audio and not force_faststart:
+        return True
+
+    if log_cb:
+        if needs_video:
+            log_cb(f"[COMPAT] Converting {vcodec.upper()} -> H.264 (yuv420p) + AAC-LC for After Effects & universal playback...")
+        elif needs_audio:
+            log_cb(f"[COMPAT] Standardizing audio ({acodec} {acodec_profile}) -> AAC-LC + faststart...")
+
+    base, _ = os.path.splitext(filepath)
+    tmp_out = f"{base}.compat.mp4"
+
+    cmd = [ffmpeg_exe, "-y", "-hide_banner", "-loglevel", "error", "-i", filepath, "-map", "0:v:0", "-map", "0:a:0?"]
+
+    if needs_video:
+        cmd += [
+            "-c:v", "libx264",
+            "-preset", "fast",
+            "-crf", "19",
+            "-profile:v", "high",
+            "-level:v", "4.1",
+            "-pix_fmt", "yuv420p",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        ]
+    else:
+        cmd += ["-c:v", "copy"]
+
+    if acodec is None:
+        cmd += ["-an"]
+    elif needs_audio:
+        cmd += [
+            "-c:a", "aac",
+            "-profile:a", "aac_low",
+            "-b:a", "192k",
+            "-ar", "48000",
+            "-ac", "2",
+        ]
+    else:
+        cmd += ["-c:a", "copy"]
+
+    cmd += ["-movflags", "+faststart", tmp_out]
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=600,
+            **_subprocess_kwargs(),
+        )
+        if proc.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 0:
+            os.replace(tmp_out, filepath)
+            return True
+        else:
+            logger.warning(f"ensure_compatible_mp4 FFmpeg failed (rc={proc.returncode}): {proc.stderr[:300]}")
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except Exception:
+                    pass
+            return False
+    except Exception as e:
+        logger.warning(f"ensure_compatible_mp4 exception: {e}")
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except Exception:
+                pass
+        return False

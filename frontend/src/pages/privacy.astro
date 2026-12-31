@@ -1,0 +1,66 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Privacy Policy — Universal Downloader" description="Privacy policy regarding user data, cookies, ad partners, and telemetry.">
+  <section class="py-16 px-5 sm:px-8 max-w-3xl mx-auto text-left">
+    
+    <a href="/" class="inline-flex items-center gap-1.5 text-xs text-[#AAAAAA] hover:text-[#FFFFFF] mb-8 font-['Tomorrow',sans-serif] uppercase tracking-[0.01em]">
+      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <line x1="19" y1="12" x2="5" y2="12"></line>
+        <polyline points="12 19 5 12 12 5"></polyline>
+      </svg>
+      BACK TO DOWNLOADER
+    </a>
+
+    <div class="font-['Tomorrow',sans-serif] text-[0.6875rem] font-medium tracking-[0.01em] uppercase text-[#888888] mb-1">
+      DATA & PRIVACY
+    </div>
+    <h1 class="font-['Tomorrow',sans-serif] text-2xl sm:text-3xl font-medium tracking-[0.01em] text-[#FFFFFF] mb-2">
+      Privacy Policy
+    </h1>
+    <p class="text-xs text-[#888888] mb-8">Effective date: November 2026</p>
+
+    <div class="space-y-6 text-xs text-[#AAAAAA] leading-[1.6] measure-prose font-['Inter',sans-serif]">
+      <p>
+        Universal Downloader ("we", "our", or "the service") operates this media transcoding utility. This Privacy Policy outlines our procedures regarding technical data, cookies, and ad partners.
+      </p>
+
+      <h2 class="font-['Tomorrow',sans-serif] text-sm font-medium tracking-[0.01em] text-[#FFFFFF] mt-6 mb-2">
+        1. INFORMATION WE PROCESS
+      </h2>
+      <p>
+        We do not require user account registration, login credentials, or personal identification details to use our service. We process the following technical telemetry:
+      </p>
+      <ul class="list-disc pl-5 space-y-1.5 text-[#888888]">
+        <li><strong>Transient IP Addresses:</strong> Used solely in memory for rate limiting (preventing denial of service and automated scraping). IP addresses are discarded after the 60-second rate-limiting window expires.</li>
+        <li><strong>Requested URLs:</strong> Analyzed on the fly to determine video codecs and stream availability. We do not maintain logs linking specific individuals to requested links.</li>
+      </ul>
+
+      <h2 class="font-['Tomorrow',sans-serif] text-sm font-medium tracking-[0.01em] text-[#FFFFFF] mt-6 mb-2">
+        2. THIRD-PARTY ADVERTISING & COOKIES
+      </h2>
+      <p>
+        To keep this service free of charge, we may display third-party advertisements. Third-party advertising partners (such as Google AdSense, Adsterra, or affiliate networks) may use cookies, web beacons, and similar technologies to serve ads based on prior visits to this website or other websites on the internet.
+      </p>
+      <p>
+        You can choose to disable cookies through your browser settings or visit the Network Advertising Initiative opt-out page at <a href="https://optout.networkadvertising.org" target="_blank" rel="noopener noreferrer" class="text-[#FFFFFF] underline underline-offset-4">optout.networkadvertising.org</a> to opt out of interest-based advertising.
+      </p>
+
+      <h2 class="font-['Tomorrow',sans-serif] text-sm font-medium tracking-[0.01em] text-[#FFFFFF] mt-6 mb-2">
+        3. TEMPORARY MEDIA STORAGE
+      </h2>
+      <p>
+        We do not store or keep copies of files downloaded by users. Temporary transcode scratch files are automatically deleted by a cleanup daemon within 10 minutes of creation.
+      </p>
+
+      <h2 class="font-['Tomorrow',sans-serif] text-sm font-medium tracking-[0.01em] text-[#FFFFFF] mt-6 mb-2">
+        4. CONTACT INFORMATION
+      </h2>
+      <p>
+        For inquiries regarding our privacy practices, please contact us at <span class="text-[#FFFFFF] font-mono">privacy@universal-downloader.net</span>.
+      </p>
+    </div>
+
+  </section>
+</Layout>
